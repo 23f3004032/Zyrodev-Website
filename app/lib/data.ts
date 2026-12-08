@@ -1,4 +1,4 @@
-import { Project, TeamMember } from './types';
+import { Project, TeamMember, TestimonialItem } from './types';
 
 // Mobile App Projects
 export const mobileProjects: Project[] = [
@@ -451,43 +451,98 @@ export const internalProducts: Project[] = [
   }
 ];
 
-// Team Members
+// Team Members (Co-Founders)
 export const teamMembers: TeamMember[] = [
-  {
-    id: 'Neelesh',
-    name: 'Prof Neelesh S Upadhye',
-    role: 'Advisor',
-    expertise: ['Mathematics', 'Research', 'Advisory'],
-    description:'Dr. Neelesh Shankar Upadhye is a Professor in the Department of Mathematics at the Indian Institute of Technology Madras.Dr. Upadhye has contributed to over 34 journal articles and 4 conference proceedings between 2007 and 2024, accumulating 333 citations with an h-index of 12.'
-  }, 
-  {
-    id: 'puneet',
-    name: 'Puneet',
-    role: 'Tech Lead & Co-Founder',
-    expertise: ['AI/ML', 'App Development','Web Development', 'Project Management'],
-    description: 'Data Scientist at Turing and Project Manager at IIT Madras with a core focus on AI/ML, App Development, and research in niche areas.Puneet has a proven track record of delivering high-quality software solutions and leading successful projects from conception to deployment.',
-  },
   {
     id: 'ankit',
     name: 'Ankit',
-    role: 'Brand Marketing Specialist,Developer & Co-Founder',
-    expertise: ['Front-End Development', 'software development', 'Marketing Strategy', 'Client Relations'],
-    description: 'A 2nd Year Student at IIT Madras who has worked with 10+ international clients from the UK, US, and Hungary. Expert in building and executing brand strategy.Ankit has a keen eye for design and a passion for creating engaging user experiences.',
+    role: 'Co-Founder & CEO',
+    expertise: ['Brand Strategy', 'Client Relations', 'Full-Stack Engineering'],
+    description: 'Leads brand strategy, client partnerships, and full-stack product delivery across global web and mobile engagements.',
   },
   {
-    id: 'Devanshu',
+    id: 'devanshu',
     name: 'Devanshu Bhatnagar',
-    role: 'Full-Stack Developer',
-    expertise: ['Web Development', 'App Development', 'Database Management', 'UI/UX Design'],
-    description: 'A 2nd year student at IIT Madras, Software developer, Intern at FedEx, Expert in building amazing softwares.Devanshu is passionate about creating seamless user experiences and efficient backend systems.',
+    role: 'Co-Founder & CTO',
+    expertise: ['Systems Architecture', 'Full-Stack Development', 'AI/ML Engineering'],
+    description: 'Architects scalable backend systems, full-stack platforms, and production AI/ML pipelines built for reliability.',
+  },
+];
+
+// Bilingual Client Testimonials (English & Hindi with pre-verified English translations)
+export const clientTestimonials: TestimonialItem[] = [
+  {
+    id: 'test-01',
+    author: 'Bhoopendra Rajpoot',
+    role: 'Founder',
+    company: 'TutorSolve',
+    project: 'TutorSolve',
+    language: 'en',
+    originalQuote:
+      'Zyrodev built tutorsolve.com end-to-end so students can register, ask questions, and connect with teachers seamlessly. Scheduling and session workflows ran smoothly from day one.',
+    rating: 5,
   },
   {
-    id: 'Shruti',
-    name: 'Shruti Shrivastava',
-    role: 'Marketing & Communications Lead',
-    expertise: ['Marketing', 'Client Relations', 'Outreach', 'Sales Strategy'],
-    description: 'Experienced marketing professional with a knack for building strong client relationships and executing effective outreach strategies.',
-  }
+    id: 'test-02',
+    author: 'विक्रम अग्रवाल',
+    role: 'Director',
+    company: 'Lal Sweets',
+    project: 'Lal Sweets Storefront',
+    language: 'hi',
+    originalQuote:
+      'त्योहारों के समय जब हमारी वेबसाइट पर भारी ट्रैफिक आता है, तब भी Zyrodev की बनाई साइट बिना रुके तेज़ी से चलती है। चेकआउट आसान होने से हमारे ऑनलाइन ऑर्डर काफी बढ़े हैं।',
+    englishTranslation:
+      'Even during festive seasons when our website sees massive traffic spikes, the storefront Zyrodev built runs fast without a hitch. Their streamlined checkout noticeably boosted our online orders.',
+    rating: 5,
+  },
+  {
+    id: 'test-03',
+    author: 'Sanjay Choudhary',
+    role: 'Founder',
+    company: 'BeanHR Consultancy',
+    project: 'Bean HR Portal',
+    language: 'en',
+    originalQuote:
+      'Zyrodev built our BeanHR Consultancy portal from scratch into a fast, modern Next.js platform. Our clients immediately noticed the clean UX and quick turnaround.',
+    rating: 5,
+  },
+  {
+    id: 'test-04',
+    author: 'अमित शर्मा',
+    role: 'Co-Founder',
+    company: 'eGrocer',
+    project: 'eGrocer App & Web',
+    language: 'hi',
+    originalQuote:
+      'हमारे मोबाइल ऐप और वेबसाइट दोनों को Zyrodev ने एक साथ सिंक किया। अब ग्राहक के कार्ट और डिलीवरी स्लॉट का डेटा रियल-टाइम में बिना किसी देरी के अपडेट होता है।',
+    englishTranslation:
+      'Zyrodev synced both our mobile app and web storefront seamlessly. Customer carts and delivery slots now update in real time across devices with zero delay.',
+    rating: 5,
+  },
+  {
+    id: 'test-05',
+    author: 'Dr. Thomas Mathew',
+    role: 'Medical Administrator',
+    company: 'St. Joseph Medical Center',
+    project: 'Patient Consultation App',
+    language: 'en',
+    originalQuote:
+      'Encrypted medical record access and low-bandwidth WebRTC video consults worked reliably for our patients even in remote areas.',
+    rating: 5,
+  },
+  {
+    id: 'test-06',
+    author: 'प्रिया छेत्री',
+    role: 'Operations Lead',
+    company: 'Darjeeling Travels',
+    project: 'Darjeeling Travels Platform',
+    language: 'hi',
+    originalQuote:
+      'नई वेबसाइट के बाद हमारी ऑनलाइन बुकिंग और गूगल रैंकिंग दोनों में बड़ा सुधार आया। टीम हर बदलाव के लिए हमेशा उपलब्ध रही और समय पर काम पूरा किया।',
+    englishTranslation:
+      'After launching the new website, both our online bookings and Google search rankings improved significantly. The team stayed responsive for every iteration and delivered right on schedule.',
+    rating: 5,
+  },
 ];
 
 

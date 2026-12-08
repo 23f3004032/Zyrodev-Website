@@ -3,9 +3,6 @@
 import { useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 
-// Grid size configuration
-const GRID_SIZE = 60;
-
 interface Pulse {
   x: number;
   y: number;
@@ -28,34 +25,46 @@ interface Ripple {
   opacity: number;
 }
 
+function getGridConfig(width: number) {
+  if (width < 640) return { gridSize: 72, pulseCount: 6, maxConnDist: 140 };
+  if (width < 1024) return { gridSize: 64, pulseCount: 10, maxConnDist: 160 };
+  if (width >= 1536) return { gridSize: 80, pulseCount: 20, maxConnDist: 210 };
+  return { gridSize: 60, pulseCount: 16, maxConnDist: 180 };
+}
+
 export default function HeroSection() {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  
-  // Interaction References (Stored in refs to prevent React render cycles at 60fps)
+
+  // Interaction refs (kept outside React state for 60fps rendering)
   const pointerRef = useRef({ x: -1000, y: -1000, active: false });
   const pulsesRef = useRef<Pulse[]>([]);
   const ripplesRef = useRef<Ripple[]>([]);
   const lastTouchTimeRef = useRef(0);
-  const touchEndTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastRippleTimeRef = useRef(0);
+  const touchEndTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animationFrameId: number;
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let animationFrameId = 0;
+    let isInView = true;
+    let isTabVisible = !document.hidden;
     let width = window.innerWidth;
     let height = window.innerHeight;
+    let gridSize = 60;
+    let maxConnDist = 180;
+    let cols = Math.ceil(width / gridSize) + 1;
+    let rows = Math.ceil(height / gridSize) + 1;
 
-    // Grid columns and rows based on window dimensions
-    let cols = Math.ceil(width / GRID_SIZE) + 1;
-    let rows = Math.ceil(height / GRID_SIZE) + 1;
-
-    // Helper to spawn initial flowing autonomous pulses
-    const spawnPulses = (count: number, c: number, r: number): Pulse[] => {
+    const spawnPulses = (count: number, c: number, r: number, step: number): Pulse[] => {
       const list: Pulse[] = [];
       for (let i = 0; i < count; i++) {
         const gridX = Math.floor(Math.random() * c);
@@ -66,64 +75,83 @@ export default function HeroSection() {
         list.push({
           gridX,
           gridY,
-          x: gridX * GRID_SIZE,
-          y: gridY * GRID_SIZE,
+          x: gridX * step,
+          y: gridY * step,
           dirX,
           dirY,
-          speed: 1.0 + Math.random() * 1.5, // 1 to 2.5 pixels per frame
-          length: 8 + Math.floor(Math.random() * 12), // length in points
+          speed: 1.0 + Math.random() * 1.4,
+          length: 8 + Math.floor(Math.random() * 10),
           history: [],
-          opacity: 0.3 + Math.random() * 0.5
+          opacity: 0.4 + Math.random() * 0.45,
         });
       }
       return list;
     };
 
-    // Initialize pulses
-    pulsesRef.current = spawnPulses(16, cols, rows);
+    const drawBaseGrid = () => {
+      ctx.fillStyle = '#ECE8DF';
+      ctx.fillRect(0, 0, width, height);
 
-    // Canvas size adjustment for high DPI/Retina displays
+      ctx.strokeStyle = 'rgba(11, 11, 12, 0.07)';
+      ctx.lineWidth = 1;
+
+      for (let col = 0; col < cols; col++) {
+        ctx.beginPath();
+        ctx.moveTo(col * gridSize, 0);
+        ctx.lineTo(col * gridSize, height);
+        ctx.stroke();
+      }
+
+      for (let row = 0; row < rows; row++) {
+        ctx.beginPath();
+        ctx.moveTo(0, row * gridSize);
+        ctx.lineTo(width, row * gridSize);
+        ctx.stroke();
+      }
+    };
+
     const resizeCanvas = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
-      const dpr = window.devicePixelRatio || 1;
+      width = container.clientWidth || window.innerWidth;
+      height = container.clientHeight || window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const config = getGridConfig(width);
+      gridSize = config.gridSize;
+      maxConnDist = config.maxConnDist;
 
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
 
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      cols = Math.ceil(width / GRID_SIZE) + 1;
-      rows = Math.ceil(height / GRID_SIZE) + 1;
-      pulsesRef.current = spawnPulses(16, cols, rows);
+      cols = Math.ceil(width / gridSize) + 1;
+      rows = Math.ceil(height / gridSize) + 1;
+      pulsesRef.current = spawnPulses(config.pulseCount, cols, rows, gridSize);
+
+      if (prefersReducedMotion) {
+        drawBaseGrid();
+      }
     };
 
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // Pointer position listeners (Updates ref directly for performance)
+    if (prefersReducedMotion) {
+      return () => {
+        window.removeEventListener('resize', resizeCanvas);
+      };
+    }
+
     const updatePointer = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
       pointerRef.current = {
         x: clientX - rect.left,
         y: clientY - rect.top,
-        active: true
+        active: true,
       };
     };
 
-    const handleMouseMove = (e: MouseEvent) => {
-      // Ignore emulated mouse events on touch devices
-      if (Date.now() - lastTouchTimeRef.current < 1000) return;
-      updatePointer(e.clientX, e.clientY);
-    };
-
-    const handleMouseLeave = () => {
-      pointerRef.current.active = false;
-    };
-
-    // Trigger kinetic wave ripple
     const triggerRipple = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
       const rx = clientX - rect.left;
@@ -133,19 +161,29 @@ export default function HeroSection() {
         x: rx,
         y: ry,
         radius: 0,
-        maxRadius: Math.max(width, height) * 0.65,
+        maxRadius: Math.max(width, height) * 0.6,
         speed: 6.5,
-        opacity: 1.0
+        opacity: 1.0,
       });
     };
 
+    const handleMouseMove = (e: MouseEvent) => {
+      if (Date.now() - lastTouchTimeRef.current < 1000) return;
+      updatePointer(e.clientX, e.clientY);
+    };
+
+    const handleMouseLeave = () => {
+      pointerRef.current.active = false;
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
+      if (Date.now() - lastTouchTimeRef.current < 1000) return;
       triggerRipple(e.clientX, e.clientY);
     };
 
-    // Touch support for smartphones
     const handleTouchStart = (e: TouchEvent) => {
-      lastTouchTimeRef.current = Date.now();
+      const now = Date.now();
+      lastTouchTimeRef.current = now;
       if (touchEndTimeoutRef.current) {
         clearTimeout(touchEndTimeoutRef.current);
         touchEndTimeoutRef.current = null;
@@ -154,12 +192,9 @@ export default function HeroSection() {
       if (e.touches.length > 0) {
         const touch = e.touches[0];
         updatePointer(touch.clientX, touch.clientY);
-        
-        // Prevent double trigger on mobile tap/clicks
-        const now = Date.now();
-        if (now - lastTouchTimeRef.current > 300) {
+        if (now - lastRippleTimeRef.current > 220) {
           triggerRipple(touch.clientX, touch.clientY);
-          lastTouchTimeRef.current = now;
+          lastRippleTimeRef.current = now;
         }
       }
     };
@@ -173,11 +208,7 @@ export default function HeroSection() {
     };
 
     const handleTouchEnd = () => {
-      if (touchEndTimeoutRef.current) {
-        clearTimeout(touchEndTimeoutRef.current);
-      }
-      
-      // Let pointer remain briefly before returning to normal idle state
+      if (touchEndTimeoutRef.current) clearTimeout(touchEndTimeoutRef.current);
       touchEndTimeoutRef.current = setTimeout(() => {
         pointerRef.current = { x: -1000, y: -1000, active: false };
       }, 500);
@@ -190,118 +221,92 @@ export default function HeroSection() {
     canvas.addEventListener('touchmove', handleTouchMove, { passive: true });
     canvas.addEventListener('touchend', handleTouchEnd, { passive: true });
 
-    // Main animation loop
     const animate = () => {
-      // 1. Draw Deep Cyber Background
-      ctx.fillStyle = '#030712';
-      ctx.fillRect(0, 0, width, height);
-
-      // Orbit helper when pointer is idle (so visual connection web exists at start/mobile)
-      let currentPointerX = pointerRef.current.x;
-      let currentPointerY = pointerRef.current.y;
-      let isPointerActive = pointerRef.current.active;
-
-      if (!isPointerActive) {
-        const time = Date.now() * 0.0006;
-        const centerX = width / 2;
-        const centerY = height / 2;
-        currentPointerX = centerX + Math.cos(time) * (width * 0.22);
-        currentPointerY = centerY + Math.sin(time * 0.85) * (height * 0.18);
+      if (!isInView || !isTabVisible) {
+        animationFrameId = 0;
+        return;
       }
 
-      // 2. Draw Subtle Ambient Pointer Glow (radial glow)
+      // 1. Warm Bone background + architectural grid
+      drawBaseGrid();
+
+      // Orbit pointer gently when idle so star-nodes stay alive on load & mobile
+      let currentPointerX = pointerRef.current.x;
+      let currentPointerY = pointerRef.current.y;
+      const isPointerActive = pointerRef.current.active;
+
+      if (!isPointerActive) {
+        const time = Date.now() * 0.00055;
+        currentPointerX = width / 2 + Math.cos(time) * (width * 0.22);
+        currentPointerY = height / 2 + Math.sin(time * 0.85) * (height * 0.18);
+      }
+
+      // 2. Subtle warm coral ambient aura around pointer
       const glowGrad = ctx.createRadialGradient(
-        currentPointerX, currentPointerY, 0,
-        currentPointerX, currentPointerY, isPointerActive ? 300 : 200
+        currentPointerX,
+        currentPointerY,
+        0,
+        currentPointerX,
+        currentPointerY,
+        isPointerActive ? 260 : 180
       );
-      glowGrad.addColorStop(0, isPointerActive ? 'rgba(6, 182, 212, 0.08)' : 'rgba(6, 182, 212, 0.04)');
-      glowGrad.addColorStop(1, 'rgba(3, 7, 18, 0)');
+      glowGrad.addColorStop(0, isPointerActive ? 'rgba(255, 107, 69, 0.12)' : 'rgba(255, 107, 69, 0.06)');
+      glowGrad.addColorStop(1, 'rgba(236, 232, 223, 0)');
       ctx.fillStyle = glowGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // 3. Draw Base Grid Lines (Subtle Cyan-Gray)
-      ctx.strokeStyle = 'rgba(6, 182, 212, 0.035)';
-      ctx.lineWidth = 1;
-
-      // Vertical lines
-      for (let col = 0; col < cols; col++) {
-        ctx.beginPath();
-        ctx.moveTo(col * GRID_SIZE, 0);
-        ctx.lineTo(col * GRID_SIZE, height);
-        ctx.stroke();
-      }
-
-      // Horizontal lines
-      for (let row = 0; row < rows; row++) {
-        ctx.beginPath();
-        ctx.moveTo(0, row * GRID_SIZE);
-        ctx.lineTo(width, row * GRID_SIZE);
-        ctx.stroke();
-      }
-
-      // 4. Update and Render Autonomous Data Pulses
+      // 3. Autonomous Coral Data Pulses traveling along grid lines
       const pulses = pulsesRef.current;
-      pulses.forEach(pulse => {
-        // Move pulse coordinates
+      pulses.forEach((pulse) => {
         pulse.x += pulse.dirX * pulse.speed;
         pulse.y += pulse.dirY * pulse.speed;
 
-        // Record history
         pulse.history.push({ x: pulse.x, y: pulse.y });
         if (pulse.history.length > pulse.length) {
           pulse.history.shift();
         }
 
-        // Draw glowing tail
         const trail = pulse.history;
         for (let j = 1; j < trail.length; j++) {
           const pt1 = trail[j - 1];
           const pt2 = trail[j];
           const alpha = (j / trail.length) * pulse.opacity;
 
-          ctx.strokeStyle = `rgba(6, 182, 212, ${alpha * 0.7})`;
-          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = `rgba(255, 107, 69, ${alpha * 0.85})`;
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(pt1.x, pt1.y);
           ctx.lineTo(pt2.x, pt2.y);
           ctx.stroke();
         }
 
-        // Check node intersection alignment to decide branching turns
-        const targetX = (pulse.gridX + pulse.dirX) * GRID_SIZE;
-        const targetY = (pulse.gridY + pulse.dirY) * GRID_SIZE;
-        const distToTarget = Math.sqrt((targetX - pulse.x) ** 2 + (targetY - pulse.y) ** 2);
+        const targetX = (pulse.gridX + pulse.dirX) * gridSize;
+        const targetY = (pulse.gridY + pulse.dirY) * gridSize;
+        const distToTarget = Math.hypot(targetX - pulse.x, targetY - pulse.y);
 
         if (distToTarget <= pulse.speed) {
-          // Snap exact coordinates
           pulse.x = targetX;
           pulse.y = targetY;
           pulse.gridX += pulse.dirX;
           pulse.gridY += pulse.dirY;
 
-          // Compute possible next routing paths
           const possibleDirs: { dx: number; dy: number }[] = [];
-
-          if (pulse.gridX < cols - 1 && !(pulse.dirX === -1 && pulse.dirY === 0)) possibleDirs.push({ dx: 1, dy: 0 }); // Right
-          if (pulse.gridX > 0 && !(pulse.dirX === 1 && pulse.dirY === 0)) possibleDirs.push({ dx: -1, dy: 0 }); // Left
-          if (pulse.gridY < rows - 1 && !(pulse.dirX === 0 && pulse.dirY === -1)) possibleDirs.push({ dx: 0, dy: 1 }); // Down
-          if (pulse.gridY > 0 && !(pulse.dirX === 0 && pulse.dirY === 1)) possibleDirs.push({ dx: 0, dy: -1 }); // Up
+          if (pulse.gridX < cols - 1 && !(pulse.dirX === -1 && pulse.dirY === 0)) possibleDirs.push({ dx: 1, dy: 0 });
+          if (pulse.gridX > 0 && !(pulse.dirX === 1 && pulse.dirY === 0)) possibleDirs.push({ dx: -1, dy: 0 });
+          if (pulse.gridY < rows - 1 && !(pulse.dirX === 0 && pulse.dirY === -1)) possibleDirs.push({ dx: 0, dy: 1 });
+          if (pulse.gridY > 0 && !(pulse.dirX === 0 && pulse.dirY === 1)) possibleDirs.push({ dx: 0, dy: -1 });
 
           if (possibleDirs.length === 0) {
-            // Respawn if boundary locked
             pulse.gridX = Math.floor(Math.random() * cols);
             pulse.gridY = Math.floor(Math.random() * rows);
-            pulse.x = pulse.gridX * GRID_SIZE;
-            pulse.y = pulse.gridY * GRID_SIZE;
+            pulse.x = pulse.gridX * gridSize;
+            pulse.y = pulse.gridY * gridSize;
             pulse.dirX = Math.random() > 0.5 ? 1 : -1;
             pulse.dirY = 0;
             pulse.history = [];
           } else {
-            // 75% chance to remain on straight trajectory, else branch turn
-            const straightDir = possibleDirs.find(d => d.dx === pulse.dirX && d.dy === pulse.dirY);
-            if (straightDir && Math.random() < 0.75) {
-              // Stay on course
-            } else {
+            const straightDir = possibleDirs.find((d) => d.dx === pulse.dirX && d.dy === pulse.dirY);
+            if (!(straightDir && Math.random() < 0.75)) {
               const turn = possibleDirs[Math.floor(Math.random() * possibleDirs.length)];
               pulse.dirX = turn.dx;
               pulse.dirY = turn.dy;
@@ -310,22 +315,20 @@ export default function HeroSection() {
         }
       });
 
-      // 5. Update and Draw Expanding Kinetic Waves (Ripples)
-      ripplesRef.current = ripplesRef.current.filter(ripple => {
+      // 4. Expanding Coral Kinetic Wave Ripples
+      ripplesRef.current = ripplesRef.current.filter((ripple) => {
         ripple.radius += ripple.speed;
-        ripple.opacity = 1.0 - (ripple.radius / ripple.maxRadius);
-
+        ripple.opacity = 1.0 - ripple.radius / ripple.maxRadius;
         if (ripple.opacity <= 0) return false;
 
-        // Visual Ring Glow (Overlay layer)
-        ctx.strokeStyle = `rgba(6, 182, 212, ${ripple.opacity * 0.25})`;
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(255, 107, 69, ${ripple.opacity * 0.45})`;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(6, 182, 212, ${ripple.opacity * 0.08})`;
-        ctx.lineWidth = 12;
+        ctx.strokeStyle = `rgba(255, 107, 69, ${ripple.opacity * 0.14})`;
+        ctx.lineWidth = 10;
         ctx.beginPath();
         ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -333,39 +336,32 @@ export default function HeroSection() {
         return true;
       });
 
-      // 6. Draw Highlighted Grid Intersections (Pointer Connection Web & Ripple Hit Points)
-      const maxConnDist = 180;
+      // 5. Coral Star-Nodes & Connective Web around Pointer + Ripple Intersections
       const rippleWaveWidth = 35;
 
       for (let col = 0; col < cols; col++) {
         for (let row = 0; row < rows; row++) {
-          const ix = col * GRID_SIZE;
-          const iy = row * GRID_SIZE;
+          const ix = col * gridSize;
+          const iy = row * gridSize;
 
-          // Pointer interaction connections
-          const pdx = currentPointerX - ix;
-          const pdy = currentPointerY - iy;
-          const pdist = Math.sqrt(pdx * pdx + pdy * pdy);
+          const pdist = Math.hypot(currentPointerX - ix, currentPointerY - iy);
 
           if (pdist < maxConnDist) {
-            const intensity = (1.0 - pdist / maxConnDist) * (isPointerActive ? 1.0 : 0.45);
+            const intensity = (1.0 - pdist / maxConnDist) * (isPointerActive ? 1.0 : 0.5);
 
-            // Node core dot
-            ctx.fillStyle = `rgba(6, 182, 212, ${intensity * 0.85})`;
+            ctx.fillStyle = `rgba(255, 107, 69, ${intensity * 0.92})`;
             ctx.beginPath();
-            ctx.arc(ix, iy, 2.5 + intensity * 2, 0, Math.PI * 2);
+            ctx.arc(ix, iy, 2.5 + intensity * 2.2, 0, Math.PI * 2);
             ctx.fill();
 
-            // Node surrounding halo glow
-            ctx.fillStyle = `rgba(6, 182, 212, ${intensity * 0.2})`;
+            ctx.fillStyle = `rgba(255, 107, 69, ${intensity * 0.24})`;
             ctx.beginPath();
             ctx.arc(ix, iy, 7 + intensity * 6, 0, Math.PI * 2);
             ctx.fill();
 
-            // Connective thread (only when user actively pointer-hovering/touching)
             if (isPointerActive) {
-              ctx.strokeStyle = `rgba(6, 182, 212, ${intensity * 0.28})`;
-              ctx.lineWidth = 0.8 + intensity;
+              ctx.strokeStyle = `rgba(255, 107, 69, ${intensity * 0.36})`;
+              ctx.lineWidth = 0.8 + intensity * 0.8;
               ctx.beginPath();
               ctx.moveTo(ix, iy);
               ctx.lineTo(currentPointerX, currentPointerY);
@@ -373,23 +369,19 @@ export default function HeroSection() {
             }
           }
 
-          // Ripple wave intersection check
-          ripplesRef.current.forEach(ripple => {
-            const rdx = ix - ripple.x;
-            const rdy = iy - ripple.y;
-            const rdist = Math.sqrt(rdx * rdx + rdy * rdy);
+          ripplesRef.current.forEach((ripple) => {
+            const rdist = Math.hypot(ix - ripple.x, iy - ripple.y);
             const distToWave = Math.abs(rdist - ripple.radius);
 
             if (distToWave < rippleWaveWidth) {
               const waveIntensity = (1.0 - distToWave / rippleWaveWidth) * ripple.opacity;
 
-              // Grid node illuminated by passing kinetic wave
-              ctx.fillStyle = `rgba(6, 182, 212, ${waveIntensity * 0.9})`;
+              ctx.fillStyle = `rgba(255, 107, 69, ${waveIntensity * 0.95})`;
               ctx.beginPath();
               ctx.arc(ix, iy, 4 + waveIntensity * 2.5, 0, Math.PI * 2);
               ctx.fill();
 
-              ctx.fillStyle = `rgba(6, 182, 212, ${waveIntensity * 0.3})`;
+              ctx.fillStyle = `rgba(255, 107, 69, ${waveIntensity * 0.28})`;
               ctx.beginPath();
               ctx.arc(ix, iy, 9 + waveIntensity * 6, 0, Math.PI * 2);
               ctx.fill();
@@ -401,9 +393,32 @@ export default function HeroSection() {
       animationFrameId = requestAnimationFrame(animate);
     };
 
-    animate();
+    const startLoop = () => {
+      if (!animationFrameId && isInView && isTabVisible) {
+        animationFrameId = requestAnimationFrame(animate);
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        isInView = entries[0]?.isIntersecting ?? true;
+        if (isInView) startLoop();
+      },
+      { threshold: 0.01 }
+    );
+    observer.observe(container);
+
+    const handleVisibilityChange = () => {
+      isTabVisible = !document.hidden;
+      if (isTabVisible) startLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    startLoop();
 
     return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', resizeCanvas);
       canvas.removeEventListener('mousemove', handleMouseMove);
       canvas.removeEventListener('mouseleave', handleMouseLeave);
@@ -411,84 +426,93 @@ export default function HeroSection() {
       canvas.removeEventListener('touchstart', handleTouchStart);
       canvas.removeEventListener('touchmove', handleTouchMove);
       canvas.removeEventListener('touchend', handleTouchEnd);
-      cancelAnimationFrame(animationFrameId);
-      if (touchEndTimeoutRef.current) {
-        clearTimeout(touchEndTimeoutRef.current);
-      }
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      if (touchEndTimeoutRef.current) clearTimeout(touchEndTimeoutRef.current);
     };
   }, []);
 
   return (
     <div
       ref={containerRef}
-      className="hero-glow-container relative min-h-screen w-full bg-[#030712] overflow-hidden cursor-none"
+      className="relative min-h-screen w-full bg-bone overflow-hidden"
     >
-      {/* Dynamic style block to hide standard and custom bubble cursors on desktop and touch devices */}
-      <style dangerouslySetInnerHTML={{ __html: `
-        /* Hide on desktop hover */
-        body:has(.hero-glow-container:hover) .fixed.w-8.h-8.rounded-full,
-        body:has(.hero-glow-container:hover) [class*="CustomCursor"] {
-          opacity: 0 !important;
-          pointer-events: none !important;
-        }
-        
-        /* Hide completely on mobile/tablet touch devices */
-        @media (pointer: coarse) {
-          .fixed.w-8.h-8.rounded-full,
-          [class*="CustomCursor"] {
-            display: none !important;
-            opacity: 0 !important;
-            visibility: hidden !important;
-          }
-        }
-      `}} />
-
-      {/* HTML5 Canvas Background Renderer */}
+      {/* Interactive HTML5 Canvas */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 w-full h-full z-0 block"
       />
 
-      {/* Absolute overlay for branding text, disabled pointer events to permit canvas interaction */}
-      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-center px-6 max-w-4xl mx-auto select-none pointer-events-none">
-        
-        {/* Title */}
-        <motion.h1
-          initial={{ opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.2, ease: 'easeOut' }}
-          className="text-5xl md:text-7xl font-extrabold tracking-widest text-white drop-shadow-lg"
-        >
-          ZYRODEV
-        </motion.h1>
+      {/* Seamless Bottom Fade into Stats Section */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 left-0 right-0 h-32 sm:h-44 bg-gradient-to-b from-transparent to-bone z-[1]"
+      />
 
-        {/* Subtitle / Motto */}
-        <motion.h2
-          initial={{ opacity: 0, y: 20 }}
+      {/* Hero Content Overlay */}
+      <div className="relative z-10 min-h-screen flex flex-col items-center justify-center text-center px-4 sm:px-6 max-w-6xl mx-auto select-none pointer-events-none">
+        {/* Single-Line Display Headline (mathematically centered excluding arrow) */}
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.4, ease: 'easeOut' }}
-          className="font-mono text-xs md:text-sm tracking-[0.2em] text-slate-400 mt-6"
+          transition={{ duration: 0.75, delay: 0.2, ease: 'easeOut' }}
+          className="relative inline-block max-w-full"
         >
-          DEVELOP. AUTOMATE. CAPTIVATE.
-        </motion.h2>
+          <h1 className="whitespace-nowrap text-[clamp(2.75rem,14vw,8.2rem)] 2xl:text-[9rem] font-black tracking-tight text-ink leading-none">
+            ZYRODEV
+          </h1>
+
+          {/* Geometric North-East Arrow Motif positioned outside word flow */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 48 48"
+            className="absolute left-full top-0 w-7 h-7 sm:w-10 sm:h-10 md:w-12 md:h-12 ml-1 sm:ml-2.5 -mt-1.5 sm:-mt-2 pointer-events-none"
+            fill="none"
+          >
+            <path
+              d="M10 38L36 12M36 12H16M36 12V32"
+              stroke="#0B0B0C"
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <circle cx="16" cy="12" r="3.5" fill="#FF6B45" />
+            <circle cx="36" cy="32" r="3.5" fill="#FF6B45" />
+          </svg>
+        </motion.div>
+
+        {/* Option A: Unboxed Swiss Editorial Motto Below Headline with Coral Dots */}
+        <motion.p
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.65, delay: 0.4, ease: 'easeOut' }}
+          className="mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-x-2.5 sm:gap-x-3.5 gap-y-1 font-mono text-[11px] sm:text-xs md:text-sm tracking-[0.22em] text-ink-secondary uppercase"
+        >
+          <span>Develop</span>
+          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-coral" />
+          <span>Automate</span>
+          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-coral" />
+          <span>Captivate</span>
+        </motion.p>
       </div>
 
-      {/* Scroll indicator */}
+      {/* Scroll Indicator Capsule */}
       <motion.div
-        className="absolute bottom-8 left-0 right-0 z-20 flex justify-center select-none pointer-events-none"
-        initial={{ opacity: 0, y: -20 }}
+        className="absolute bottom-7 sm:bottom-9 left-0 right-0 z-20 flex justify-center select-none pointer-events-none"
+        initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 1, duration: 0.8 }}
+        transition={{ delay: 0.85, duration: 0.7 }}
       >
         <div className="flex flex-col items-center">
-          <span className="text-xs text-gray-400 mb-3 tracking-widest uppercase">Scroll to explore</span>
+          <span className="text-[10px] sm:text-xs font-mono text-ink-secondary mb-2.5 tracking-[0.2em] uppercase">
+            Scroll to explore
+          </span>
           <motion.div
-            className="w-6 h-10 border border-gray-500 rounded-full flex justify-center p-1"
-            animate={{ y: [0, 8, 0] }}
+            className="w-6 h-10 border-2 border-ink/40 bg-bone-elevated/70 rounded-full flex justify-center p-1"
+            animate={{ y: [0, 6, 0] }}
             transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
           >
             <motion.div
-              className="w-1.5 h-3 bg-cyan-400 rounded-full"
+              className="w-1.5 h-3 bg-coral rounded-full"
               animate={{ y: [0, 10, 0] }}
               transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
             />

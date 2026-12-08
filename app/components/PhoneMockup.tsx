@@ -1,84 +1,60 @@
 'use client';
 
-import { useRef, useEffect, useState } from 'react';
+import LazyVideo from './ui/LazyVideo';
 
 interface PhoneMockupProps {
   videoUrl: string;
+  title?: string;
+  loop?: boolean;
+  onEnded?: () => void;
 }
 
-export default function PhoneMockup({ videoUrl }: PhoneMockupProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [isVideoLoaded, setIsVideoLoaded] = useState(false);
-
-  useEffect(() => {
-    // Ensure video plays when loaded
-    if (videoRef.current) {
-      videoRef.current.load();
-      videoRef.current.play().catch(err => {
-        console.log('Video autoplay prevented:', err);
-      });
-    }
-  }, [videoUrl]);
-
-  const handleVideoLoad = () => {
-    setIsVideoLoaded(true);
-  };
-
+export default function PhoneMockup({
+  videoUrl,
+  title = 'Mobile App Preview',
+  loop = true,
+  onEnded,
+}: PhoneMockupProps) {
   return (
     <div className="relative w-full h-full flex items-center justify-center">
-      {/* Phone Frame */}
-      <div className="relative w-[280px] h-[570px] bg-gradient-to-br from-gray-900 to-black rounded-[50px] shadow-2xl p-3 border-4 border-gray-800">
-        {/* Camera Notch */}
-        <div className="absolute top-0 left-1/2 transform -translate-x-1/2 w-32 h-7 bg-black rounded-b-3xl z-10 flex items-center justify-center gap-2">
-          <div className="w-1.5 h-1.5 bg-gray-700 rounded-full"></div>
-          <div className="w-12 h-1.5 bg-gray-800 rounded-full"></div>
-          <div className="w-1.5 h-1.5 bg-gray-700 rounded-full"></div>
+      {/* Warm Coral Ambient Backlight */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute w-52 h-80 sm:w-64 sm:h-96 rounded-full bg-coral/30 blur-3xl -z-10"
+      />
+
+      {/* Responsive Matte Charcoal Phone Frame */}
+      <div className="relative w-[208px] h-[424px] sm:w-[238px] sm:h-[486px] lg:w-[264px] lg:h-[538px] 2xl:w-[296px] 2xl:h-[602px] bg-gradient-to-br from-[#1C1C1F] to-[#0B0B0C] rounded-[36px] sm:rounded-[42px] lg:rounded-[46px] shadow-[0_24px_60px_rgba(11,11,12,0.28)] p-2.5 sm:p-3 border-[3px] border-[#2A2A2E]">
+        {/* Dynamic Camera Notch */}
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-24 sm:w-28 lg:w-32 h-5 sm:h-6 lg:h-7 bg-[#0B0B0C] rounded-b-2xl lg:rounded-b-3xl z-20 flex items-center justify-center gap-1.5 sm:gap-2">
+          <div className="w-1.5 h-1.5 bg-[#2A2A2E] rounded-full" />
+          <div className="w-9 sm:w-12 h-1 sm:h-1.5 bg-[#1F1F23] rounded-full" />
+          <div className="w-1.5 h-1.5 bg-[#2A2A2E] rounded-full" />
         </div>
 
         {/* Screen */}
-        <div className="relative w-full h-full bg-black rounded-[42px] overflow-hidden">
-          {/* Video Player */}
-          <video
-            ref={videoRef}
-            key={videoUrl}
-            className="w-full h-full object-cover"
-            autoPlay
-            loop
-            muted
-            playsInline
-            onLoadedData={handleVideoLoad}
-          >
-            <source src={videoUrl} type="video/mp4" />
-            Your browser does not support the video tag.
-          </video>
+        <div className="relative w-full h-full bg-black rounded-[30px] sm:rounded-[36px] lg:rounded-[42px] overflow-hidden">
+          <LazyVideo
+            src={videoUrl}
+            alt={title}
+            sizes="(max-width: 640px) 440px, 600px"
+            className="w-full h-full object-contain bg-black"
+            loop={loop}
+            onEnded={onEnded}
+          />
 
-          {/* Loading State */}
-          {!isVideoLoaded && (
-            <div className="absolute inset-0 flex items-center justify-center bg-gray-900">
-              <div className="text-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-500 mx-auto mb-4"></div>
-                <p className="text-gray-400 text-sm">Loading video...</p>
-              </div>
-            </div>
-          )}
-
-          {/* Screen Glare Effect */}
-          <div className="absolute inset-0 bg-gradient-to-br from-white/5 via-transparent to-transparent pointer-events-none"></div>
+          {/* Subtle Screen Glare */}
+          <div className="absolute inset-0 z-20 bg-gradient-to-br from-white/5 via-transparent to-transparent pointer-events-none" />
         </div>
 
-        {/* Power Button */}
-        <div className="absolute -right-1 top-24 w-1 h-12 bg-gray-800 rounded-l"></div>
+        {/* Hardware Side Buttons */}
+        <div className="absolute -right-[3px] top-20 sm:top-24 w-[3px] h-10 sm:h-12 bg-[#2A2A2E] rounded-l" />
+        <div className="absolute -left-[3px] top-24 sm:top-28 w-[3px] h-7 sm:h-8 bg-[#2A2A2E] rounded-r" />
+        <div className="absolute -left-[3px] top-36 sm:top-40 w-[3px] h-7 sm:h-8 bg-[#2A2A2E] rounded-r" />
 
-        {/* Volume Buttons */}
-        <div className="absolute -left-1 top-28 w-1 h-8 bg-gray-800 rounded-r"></div>
-        <div className="absolute -left-1 top-40 w-1 h-8 bg-gray-800 rounded-r"></div>
-
-        {/* Bottom Home Indicator */}
-        <div className="absolute bottom-2 left-1/2 transform -translate-x-1/2 w-32 h-1 bg-white/30 rounded-full"></div>
+        {/* Home Indicator */}
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-24 sm:w-28 lg:w-32 h-1 bg-white/30 rounded-full z-20" />
       </div>
-
-      {/* Phone Shadow */}
-      <div className="absolute inset-0 -z-10 blur-3xl opacity-30 bg-cyan-500/20"></div>
     </div>
   );
 }

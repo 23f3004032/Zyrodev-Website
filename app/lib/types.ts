@@ -39,3 +39,15 @@ export interface ContactForm {
   projectType: string;
   message: string;
 }
+
+export interface TestimonialItem {
+  id: string;
+  author: string;
+  role: string;
+  company: string;
+  project: string;
+  language: 'en' | 'hi';
+  originalQuote: string;
+  englishTranslation?: string;
+  rating: number;
+}

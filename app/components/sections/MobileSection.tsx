@@ -1,201 +1,170 @@
 'use client';
 
-import { useRef, useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import gsap from 'gsap';
 import { mobileProjects } from '../../lib/data';
 import PhoneMockup from '../PhoneMockup';
 
 export default function MobileSection() {
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const phoneContainerRef = useRef<HTMLDivElement>(null);
-  
-  // State to track which app is currently displayed
   const [currentAppIndex, setCurrentAppIndex] = useState(0);
+  const [isManualMode, setIsManualMode] = useState(false);
+  const [isFlipping, setIsFlipping] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
   const currentApp = mobileProjects[currentAppIndex];
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    // Dynamically import ScrollTrigger to avoid SSR issues
-    const loadScrollTrigger = async () => {
-      const { ScrollTrigger } = await import('gsap/ScrollTrigger');
-      gsap.registerPlugin(ScrollTrigger);
-      
-      const title = titleRef.current;
-      if (!title) return;
-
-      // Animate title on scroll
-      gsap.fromTo(
-        title,
-        { y: 50, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 1,
-          ease: 'power3.out',
-          scrollTrigger: {
-            trigger: title,
-            start: 'top 80%',
-            toggleActions: 'play none none none',
-            once: true
-          }
-        }
-      );
-
-      return () => {
-        ScrollTrigger.getAll().forEach((trigger: any) => {
-          if (trigger.trigger === title) trigger.kill();
-        });
-      };
-    };
-    
-    loadScrollTrigger();
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
   }, []);
 
-  // Auto-rotate effect: change app every 5 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setCurrentAppIndex((prevIndex) => (prevIndex + 1) % mobileProjects.length);
-    }, 5000); // 5 seconds
+  const triggerFlip = useCallback(() => {
+    if (!reducedMotion) {
+      setIsFlipping(true);
+    }
+  }, [reducedMotion]);
 
-    return () => clearInterval(interval);
-  }, []);
+  // Auto-advance when current app's video completes all its screens (until user clicks controls)
+  const handleAutoNext = useCallback(() => {
+    if (isManualMode || reducedMotion) return;
+    triggerFlip();
+    setCurrentAppIndex((prev) => (prev + 1) % mobileProjects.length);
+  }, [isManualMode, reducedMotion, triggerFlip]);
 
-  // Animate 3D rotation when app changes
-  useEffect(() => {
-    if (!phoneContainerRef.current) return;
+  // Manual controls lock auto-advance permanently so user stays in control
+  const handleManualPrev = () => {
+    setIsManualMode(true);
+    triggerFlip();
+    setCurrentAppIndex((prev) => (prev - 1 + mobileProjects.length) % mobileProjects.length);
+  };
 
-    // Create 3D rotation animation
-    gsap.fromTo(
-      phoneContainerRef.current,
-      { 
-        rotationY: -90,
-        opacity: 0,
-        scale: 0.8
-      },
-      {
-        rotationY: 0,
-        opacity: 1,
-        scale: 1,
-        duration: 0.8,
-        ease: 'power3.out',
-      }
-    );
-  }, [currentAppIndex]);
+  const handleManualNext = () => {
+    setIsManualMode(true);
+    triggerFlip();
+    setCurrentAppIndex((prev) => (prev + 1) % mobileProjects.length);
+  };
+
+  const handleSelectDot = (index: number) => {
+    setIsManualMode(true);
+    if (index !== currentAppIndex) {
+      triggerFlip();
+      setCurrentAppIndex(index);
+    }
+  };
+
+  const techList = currentApp.techStack ? currentApp.techStack.split(' | ') : [];
 
   return (
-    <section 
-      ref={sectionRef}
-      className="py-20 bg-gradient-to-b from-charcoal to-gray-900 overflow-hidden"
+    <section
       id="mobile-apps"
+      className="py-16 sm:py-20 lg:py-24 bg-bone text-ink overflow-hidden"
     >
-      <div className="container mx-auto px-6">
-        <motion.h2
-          ref={titleRef}
-          className="text-4xl md:text-6xl font-bold text-center mb-4 text-gradient"
-          style={{ opacity: 1 }}
-        >
-          Mobile Applications
-        </motion.h2>
-        
-        <motion.p
-          className="text-gray-400 text-center text-lg mb-16 max-w-3xl mx-auto"
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.2 }}
-        >
-          Crafting intuitive mobile experiences that users love. From concept to deployment, 
-          we build high-performance apps that scale with your business.
-        </motion.p>
+      <div className="container mx-auto px-4 sm:px-6 lg:px-10 max-w-7xl">
+        {/* Editorial Section Header */}
+        <div className="mb-10 sm:mb-14 lg:mb-16 text-left">
+          <p className="font-mono text-xs sm:text-sm uppercase tracking-[0.18em] text-coral font-semibold mb-2">
+            01 // Mobile Engineering
+          </p>
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+            <h2 className="text-[clamp(2rem,5vw,3.5rem)] font-black tracking-tight text-ink leading-none">
+              Mobile Applications
+            </h2>
+            <p className="text-ink-secondary text-sm sm:text-base max-w-xl leading-relaxed">
+              Crafting fluid, native-grade mobile products engineered for speed, offline resilience, and everyday clarity.
+            </p>
+          </div>
+        </div>
 
-        {/* Split Layout: Phone on Left, Info on Right */}
-        <div className="flex flex-col lg:flex-row items-center justify-center gap-12 lg:gap-20 max-w-7xl mx-auto">
-          
-          {/* Left Side: 3D Rotating Phone */}
-          <div 
-            ref={phoneContainerRef}
-            className="w-full lg:w-1/2 flex justify-center items-center"
-            style={{ perspective: '1000px' }}
+        {/* Split Layout: Phone Left, Editorial Details Right */}
+        <div className="flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-16">
+          {/* Phone Frame with Zero-Blur Synced 3D Flip */}
+          <div
+            className="w-full lg:w-[44%] flex justify-center items-center"
+            style={isFlipping ? { perspective: '1100px' } : undefined}
           >
-              <div className="h-[600px] w-full max-w-md">
-              <PhoneMockup videoUrl={currentApp.videoUrl || ''} />
-            </div>
+            <motion.div
+              key={currentApp.id}
+              initial={reducedMotion ? false : { rotateY: -75, opacity: 0.25, scale: 0.92 }}
+              animate={{ rotateY: 0, opacity: 1, scale: 1 }}
+              transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+              onAnimationComplete={() => setIsFlipping(false)}
+              style={isFlipping ? { transformStyle: 'preserve-3d', willChange: 'transform, opacity' } : undefined}
+              className="flex justify-center"
+            >
+              <PhoneMockup
+                videoUrl={currentApp.videoUrl || ''}
+                title={currentApp.title}
+                loop={isManualMode || reducedMotion}
+                onEnded={isManualMode || reducedMotion ? undefined : handleAutoNext}
+              />
+            </motion.div>
           </div>
 
-          {/* Right Side: App Info */}
-          <div className="w-full lg:w-1/2 space-y-8">
+          {/* Right Side: App Details (Staggered Bottom-Up Cascade Synced with Flip) */}
+          <div className="w-full lg:w-[56%]">
             <AnimatePresence mode="wait">
               <motion.div
                 key={currentApp.id}
-                initial={{ opacity: 0, x: 50 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -50 }}
-                transition={{ duration: 0.5 }}
-                className="space-y-6"
+                exit={reducedMotion ? undefined : { opacity: 0, y: -10, transition: { duration: 0.15, ease: 'easeIn' } }}
+                className="space-y-5 sm:space-y-6"
               >
-                {/* App Name */}
-                <div>
-                  <motion.h3 
-                    className="text-4xl md:text-5xl font-bold text-white mb-3"
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.1 }}
-                  >
-                    {currentApp.title}
-                  </motion.h3>
-                  <motion.p 
-                    className="text-cyan-400 text-lg font-medium uppercase tracking-wide"
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.2 }}
-                  >
-                    {currentApp.category}
-                  </motion.p>
-                </div>
-
-                {/* App Description */}
+                {/* 1. App Title */}
                 <motion.div
-                  initial={{ opacity: 0, y: 20 }}
+                  initial={reducedMotion ? false : { opacity: 0, y: 18 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3 }}
-                  className="bg-white/5 backdrop-blur-sm rounded-2xl p-6 border border-white/10"
+                  transition={{ duration: 0.38, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <h4 className="text-white font-semibold text-lg mb-3">About the App</h4>
-                  <p className="text-gray-300 text-base leading-relaxed">
+                  <h3 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-ink">
+                    {currentApp.title}
+                  </h3>
+                </motion.div>
+
+                {/* 2. About the App Card */}
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="bg-bone-elevated rounded-2xl p-5 sm:p-6 border border-bone-border"
+                >
+                  <h4 className="font-mono text-xs uppercase tracking-widest text-ink-muted font-semibold mb-2">
+                    About the App
+                  </h4>
+                  <p className="text-ink-secondary text-sm sm:text-base leading-relaxed">
                     {currentApp.description}
                   </p>
                 </motion.div>
 
-                {/* Customer Testimonial */}
+                {/* 3. Customer Testimonial Card (Soft Coral Tint) */}
                 {currentApp.testimonial && (
                   <motion.div
-                    initial={{ opacity: 0, y: 20 }}
+                    initial={reducedMotion ? false : { opacity: 0, y: 22 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.4 }}
-                    className="bg-gradient-to-br from-cyan-500/10 to-blue-500/10 backdrop-blur-sm rounded-2xl p-6 border border-cyan-500/20"
+                    transition={{ duration: 0.42, delay: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                    className="bg-coral/10 rounded-2xl p-5 sm:p-6 border border-coral/25"
                   >
-                    <div className="flex items-start gap-3 mb-3">
-                      <svg 
-                        className="w-8 h-8 text-cyan-400 flex-shrink-0" 
-                        fill="currentColor" 
+                    <div className="flex items-start gap-3">
+                      <svg
+                        className="w-6 h-6 text-coral flex-shrink-0 mt-0.5"
+                        fill="currentColor"
                         viewBox="0 0 24 24"
+                        aria-hidden="true"
                       >
                         <path d="M14.017 21v-7.391c0-5.704 3.731-9.57 8.983-10.609l.995 2.151c-2.432.917-3.995 3.638-3.995 5.849h4v10h-9.983zm-14.017 0v-7.391c0-5.704 3.748-9.57 9-10.609l.996 2.151c-2.433.917-3.996 3.638-3.996 5.849h3.983v10h-9.983z" />
                       </svg>
                       <div>
-                        <h4 className="text-white font-semibold text-lg mb-2">Customer Feedback</h4>
-                        <p className="text-gray-200 text-base leading-relaxed italic">
-                          "{currentApp.testimonial}"
+                        <p className="text-ink text-sm sm:text-base leading-relaxed italic">
+                          &ldquo;{currentApp.testimonial}&rdquo;
                         </p>
-                        <div className="flex gap-1 mt-4">
+                        <div className="flex items-center gap-1 mt-3" aria-label="5 out of 5 stars">
                           {[...Array(5)].map((_, i) => (
-                            <svg 
+                            <svg
                               key={i}
-                              className="w-5 h-5 text-yellow-400 fill-current" 
+                              className="w-4 h-4 text-coral fill-current"
                               viewBox="0 0 20 20"
+                              aria-hidden="true"
                             >
                               <path d="M10 15l-5.878 3.09 1.123-6.545L.489 6.91l6.572-.955L10 0l2.939 5.955 6.572.955-4.756 4.635 1.123 6.545z" />
                             </svg>
@@ -206,45 +175,70 @@ export default function MobileSection() {
                   </motion.div>
                 )}
 
-                {/* Technologies */}
+                {/* 4. Tech Stack Pills */}
                 <motion.div
-                  initial={{ opacity: 0, y: 20 }}
+                  initial={reducedMotion ? false : { opacity: 0, y: 16 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.5 }}
-                  className="flex flex-wrap gap-3"
+                  transition={{ duration: 0.38, delay: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex flex-wrap gap-2"
                 >
-                  {(currentApp.techStack ? currentApp.techStack.split(' | ') : []).map((tech: string, index: number) => (
+                  {techList.map((tech) => (
                     <span
-                      key={index}
-                      className="px-4 py-2 bg-white/10 text-gray-200 text-sm font-medium rounded-full backdrop-blur-sm border border-white/20 hover:bg-white/20 transition-colors"
+                      key={tech}
+                      className="px-3.5 py-1.5 bg-ink/5 text-ink font-mono text-xs font-medium rounded-full border border-ink/15"
                     >
                       {tech}
                     </span>
                   ))}
                 </motion.div>
-
-                {/* App Indicators */}
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.6 }}
-                  className="flex gap-3 justify-center lg:justify-start"
-                >
-                  {mobileProjects.map((_, index) => (
-                    <button
-                      key={index}
-                      onClick={() => setCurrentAppIndex(index)}
-                      className={`h-2 rounded-full transition-all duration-300 ${
-                        index === currentAppIndex 
-                          ? 'w-12 bg-cyan-400' 
-                          : 'w-2 bg-gray-600 hover:bg-gray-500'
-                      }`}
-                      aria-label={`View ${mobileProjects[index].title}`}
-                    />
-                  ))}
-                </motion.div>
               </motion.div>
             </AnimatePresence>
+
+            {/* Symmetrical Navigation Bar: [Left Arrow] --- [Centered Dots] --- [Right Arrow] */}
+            <div className="mt-7 pt-5 border-t border-bone-border flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleManualPrev}
+                className="w-11 h-11 flex-none rounded-full border border-ink/25 bg-bone-elevated hover:bg-ink hover:text-bone text-ink flex items-center justify-center transition-colors duration-200"
+                aria-label="Previous mobile app"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+
+              <div className="flex-1 flex items-center justify-center gap-1 sm:gap-1.5 overflow-x-auto hide-scrollbar">
+                {mobileProjects.map((proj, index) => (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => handleSelectDot(index)}
+                    className="py-2 px-0.5 flex items-center flex-shrink-0"
+                    aria-label={`View ${proj.title}`}
+                    aria-current={index === currentAppIndex ? 'true' : undefined}
+                  >
+                    <span
+                      className={`block h-2 rounded-full transition-all duration-300 ${
+                        index === currentAppIndex
+                          ? 'w-7 sm:w-8 bg-coral'
+                          : 'w-2 bg-ink/20 hover:bg-ink/40'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleManualNext}
+                className="w-11 h-11 flex-none rounded-full border border-ink/25 bg-bone-elevated hover:bg-ink hover:text-bone text-ink flex items-center justify-center transition-colors duration-200"
+                aria-label="Next mobile app"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>
