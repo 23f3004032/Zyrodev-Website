@@ -1,275 +1,479 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import Image from 'next/image';
+import { internalProducts } from '../../lib/data';
 
-const products = [
-  { id: '01', title: "Enterprise Facility Management Suite", brief: "Comprehensive ecosystem for high-rise residential and commercial property management." },
-  { id: '02', title: "Predictive Legal Analytics Engine", brief: "AI-driven litigation prediction and historical case precedent analyzer." },
-  { id: '03', title: "CareFlow: Hospital Information System", brief: "End-to-end administrative and clinical management platform for healthcare institutions." },
-  { id: '04', title: "MediScan OCR & Scheduling Agent", brief: "Intelligent prescription parsing and patient scheduling chatbot." }
-];
+// Clockwise order around the dial:
+// 01: Top-Left (270deg), 02: Top-Right (360deg), 03: Bottom-Right (450deg), 04: Bottom-Left (540deg)
+const DIAL_TICKS = Array.from({ length: 24 }, (_, i) => {
+  const rad = (i * 15 * Math.PI) / 180;
+  const isMajor = i % 6 === 0;
+  const rInner = isMajor ? 99 : 103;
+  const rOuter = 110;
+  return {
+    x1: +(120 + rInner * Math.sin(rad)).toFixed(1),
+    y1: +(120 - rInner * Math.cos(rad)).toFixed(1),
+    x2: +(120 + rOuter * Math.sin(rad)).toFixed(1),
+    y2: +(120 - rOuter * Math.cos(rad)).toFixed(1),
+    isMajor,
+  };
+});
 
 export default function OurProducts() {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const ringRef = useRef<SVGSVGElement>(null);
-  const mobileRingRef = useRef<SVGSVGElement>(null);
-  const lastIndexRef = useRef<number>(0);
-  
-  const [isMobile, setIsMobile] = useState(false);
+  const [nearestIndex, setNearestIndex] = useState(0);
+  const [isClickTransition, setIsClickTransition] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
 
-  // Responsive device detector
+  const containerRef = useRef<HTMLDivElement>(null);
+  const desktopDialRef = useRef<SVGSVGElement>(null);
+  const tabletDialRef = useRef<SVGSVGElement>(null);
+  const mobileDialRef = useRef<SVGSVGElement>(null);
+
+  const desktopCardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabletCardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const mobileCardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const nearestRef = useRef(0);
+  const lockedPosRef = useRef<number | null>(null);
+
   useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReducedMotion(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
   }, []);
 
+  const applyCardGroup = useCallback((cards: (HTMLButtonElement | null)[], clamped: number) => {
+    for (let i = 0; i < 4; i++) {
+      const card = cards[i];
+      if (!card) continue;
+
+      const dist = Math.abs(clamped - i);
+      const intensity = Math.max(0, 1 - dist);
+
+      const r = Math.round(216 + (255 - 216) * intensity);
+      const g = Math.round(211 + (107 - 211) * intensity);
+      const b = Math.round(200 + (69 - 200) * intensity);
+
+      card.style.borderColor = `rgb(${r}, ${g}, ${b})`;
+      card.style.opacity = `${(0.68 + intensity * 0.32).toFixed(3)}`;
+      card.style.transform = `scale(${(0.985 + intensity * 0.02).toFixed(4)})`;
+      card.style.boxShadow =
+        intensity > 0.02
+          ? `0 16px 38px rgba(255, 107, 69, ${(intensity * 0.22).toFixed(3)}), 0 0 ${Math.round(
+              intensity * 20
+            )}px rgba(255, 107, 69, ${(intensity * 0.18).toFixed(3)})`
+          : 'none';
+    }
+  }, []);
+
+  const applyVisualPosition = useCallback(
+    (pos: number) => {
+      const clamped = Math.max(0, Math.min(3, pos));
+      const angle = 270 + clamped * 90;
+
+      [desktopDialRef.current, tabletDialRef.current, mobileDialRef.current].forEach((svg) => {
+        if (svg) svg.style.transform = `rotate(${angle}deg)`;
+      });
+
+      applyCardGroup(desktopCardRefs.current, clamped);
+      applyCardGroup(tabletCardRefs.current, clamped);
+      applyCardGroup(mobileCardRefs.current, clamped);
+
+      const nearest = Math.round(clamped);
+      if (nearest !== nearestRef.current) {
+        nearestRef.current = nearest;
+        setNearestIndex(nearest);
+      }
+    },
+    [applyCardGroup]
+  );
+
+  // Continuous 60fps scroll tracking across Mobile, Tablet, Laptop & TV
   useEffect(() => {
+    if (reducedMotion) return;
     const container = containerRef.current;
     if (!container) return;
 
-    const handleScroll = () => {
+    let rafId = 0;
+    let lastScrollY = window.scrollY;
+
+    const updateOnScroll = () => {
+      rafId = 0;
+
+      if (lockedPosRef.current !== null && Math.abs(window.scrollY - lastScrollY) > 4) {
+        lockedPosRef.current = null;
+        setIsClickTransition(false);
+      }
+      lastScrollY = window.scrollY;
+
+      if (lockedPosRef.current !== null) return;
+
       const rect = container.getBoundingClientRect();
       const scrollRange = rect.height - window.innerHeight;
-      
-      // Calculate scroll progress [0, 1] relative to viewport bounding box
-      let progress = -rect.top / scrollRange;
-      progress = Math.max(0, Math.min(1, progress));
+      if (scrollRange <= 0) return;
 
-      // Rotate the SVG ring directly on the DOM node for 60fps performance (Increased to 540 degrees for faster responsiveness)
-      if (!isMobile && ringRef.current) {
-        ringRef.current.style.transform = `rotate(${progress * 540}deg)`;
-      } else if (isMobile && mobileRingRef.current) {
-        mobileRingRef.current.style.transform = `rotate(${progress * 540}deg)`;
-      }
+      const progress = Math.max(0, Math.min(1, -rect.top / scrollRange));
+      applyVisualPosition(progress * 3);
+    };
 
-      // Calculate index (0 to 3) based on scroll progress splits
-      const index = Math.min(3, Math.floor(progress * 4));
-
-      // Only update state when crossing card boundaries to avoid layout thrashing
-      if (index !== lastIndexRef.current) {
-        lastIndexRef.current = index;
-        setActiveIndex(index);
-      }
+    const handleScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(updateOnScroll);
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', handleScroll, { passive: true });
-    
-    // Set initial states
-    handleScroll();
+    applyVisualPosition(0);
 
     return () => {
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleScroll);
+      if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [isMobile]);
+  }, [reducedMotion, applyVisualPosition]);
+
+  const handleSelectProduct = (idx: number) => {
+    lockedPosRef.current = idx;
+    setIsClickTransition(true);
+    applyVisualPosition(idx);
+  };
 
   return (
-    <div
+    <section
       ref={containerRef}
-      className="h-auto md:h-[400vh] relative bg-gradient-to-b from-[#111111] via-[#111111] to-[#0A0D14] text-white"
+      id="our-products"
+      className={`relative bg-bone text-ink ${
+        reducedMotion ? 'py-20' : 'h-[260vh] sm:h-[280vh] lg:h-[360vh]'
+      }`}
     >
-      {/* Smooth Background Transition Overlay */}
-      <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-b from-black to-transparent z-10 pointer-events-none" />
+      <div className="sticky top-0 min-h-screen w-full flex flex-col items-center justify-center overflow-hidden px-4 sm:px-6 lg:px-10 py-6 sm:py-8 lg:py-0">
+        {/* Subtle Architectural Grid */}
+        <div className="pointer-events-none -z-10 absolute inset-0 bg-[linear-gradient(to_right,rgba(11,11,12,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(11,11,12,0.04)_1px,transparent_1px)] bg-[size:36px_36px] [mask-image:radial-gradient(ellipse_65%_55%_at_50%_50%,#000_70%,transparent_100%)]" />
 
-      {/* Sticky view locking viewport */}
-      <div className="relative md:sticky md:top-0 h-auto md:h-screen w-full flex flex-col items-center justify-center overflow-visible md:overflow-hidden px-4 md:px-6 py-12 md:py-0">
-        
-        {/* Glowing grid mesh background */}
-        <div className="pointer-events-none -z-10 absolute inset-0 bg-[linear-gradient(to_right,#4f4f4f1a_1px,transparent_1px),linear-gradient(to_bottom,#4f4f4f1a_1px,transparent_1px)] bg-[size:32px_32px] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)]" />
-
-        {/* Unified centered column container */}
-        <div className="w-full max-w-7xl flex flex-col items-center justify-center gap-6 md:gap-12 py-4">
-
-          {/* Section Header */}
-          <div className="text-center flex-none">
-            <h2 className="text-3xl md:text-5xl font-extrabold text-white select-none">
+        <div className="w-full max-w-7xl mx-auto flex flex-col items-center justify-center gap-4 sm:gap-7 lg:gap-12">
+          {/* Header */}
+          <div className="text-center max-w-2xl mx-auto">
+            <p className="font-mono text-[11px] sm:text-sm uppercase tracking-[0.18em] text-coral font-semibold mb-1.5 sm:mb-2">
+              04 // Proprietary Platforms
+            </p>
+            <h2 className="text-[clamp(1.75rem,5vw,3.5rem)] font-black tracking-tight text-ink leading-none">
               Our Products
             </h2>
-            <p className="text-slate-400 max-w-2xl mx-auto mt-3 md:mt-4 text-sm md:text-base select-none">
-              Proprietary platforms engineered to solve complex industry bottlenecks at scale.
+            <p className="hidden sm:block text-ink-secondary mt-2.5 text-sm sm:text-base">
+              Engineered enterprise platforms built for complex operational workflows.
             </p>
           </div>
 
-          {/* Desktop Viewport Layout (Grid: Left Columns, Center Dial, Right Columns) */}
-          {!isMobile ? (
-            <div className="w-full flex flex-row items-center justify-between gap-8 lg:gap-16 flex-1">
-              
-              {/* Left Side: Products 01 and 03 */}
-              <div className="w-[38%] flex flex-col gap-12 md:gap-16 text-right">
-                <ProductCard product={products[0]} isActive={activeIndex === 0} alignRight={true} />
-                <ProductCard product={products[2]} isActive={activeIndex === 2} alignRight={true} />
-              </div>
+          {/* MOBILE (< 640px): Compact Rotary Dial + Tight 4-Card Stack */}
+          <div className="w-full flex flex-col items-center gap-4 sm:hidden">
+            <RotaryDial
+              svgRef={mobileDialRef}
+              sizeClass="w-36 h-36"
+              hubSizeClass="w-16 h-16"
+              logoClass="w-11"
+              nearestIndex={nearestIndex}
+              smoothTransition={isClickTransition}
+              onSelect={handleSelectProduct}
+              compact
+            />
 
-              {/* Center Disk: Rotating Ring with Pulsing Branding Logo */}
-              <div className="w-64 h-64 relative flex items-center justify-center flex-none select-none">
-                
-                {/* Rotating Ring SVG */}
-                <svg
-                  ref={ringRef}
-                  viewBox="0 0 200 200"
-                  className="absolute inset-0 w-full h-full text-cyan-500/30 transition-transform duration-75 ease-out select-none"
-                >
-                  {/* Dashed ring */}
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="88"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeDasharray="8 6"
-                  />
-                  {/* Inner solid circular track */}
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="72"
-                    fill="none"
-                    stroke="rgba(6, 182, 212, 0.15)"
-                    strokeWidth="1"
-                  />
-                  {/* 4 Segmented Pointer Lines */}
-                  <line x1="100" y1="8" x2="100" y2="24" stroke="#06b6d4" strokeWidth="2.5" />
-                  <line x1="192" y1="100" x2="176" y2="100" stroke="#06b6d4" strokeWidth="2.5" />
-                  <line x1="100" y1="192" x2="100" y2="176" stroke="#06b6d4" strokeWidth="2.5" />
-                  <line x1="8" y1="100" x2="24" y2="100" stroke="#06b6d4" strokeWidth="2.5" />
-                  
-                  {/* Pointer dots */}
-                  <circle cx="100" cy="16" r="3.5" fill="#06b6d4" />
-                  <circle cx="184" cy="100" r="3.5" fill="#06b6d4" />
-                  <circle cx="100" cy="184" r="3.5" fill="#06b6d4" />
-                  <circle cx="16" cy="100" r="3.5" fill="#06b6d4" />
-                </svg>
-
-                {/* Central Zyrodev Logo with breathing neon pulse */}
-                <div className="relative z-10 w-28 h-28 rounded-full bg-black/60 border border-cyan-500/20 backdrop-blur-md flex items-center justify-center shadow-[0_0_35px_rgba(6,182,212,0.15)] select-none">
-                  <img
-                    src="/logo.svg"
-                    alt="Zyrodev Logo"
-                    className="w-14 h-14 md:w-16 md:h-16 object-contain drop-shadow-[0_0_15px_rgba(6,182,212,0.8)] animate-pulse"
-                  />
-                </div>
-
-              </div>
-
-              {/* Right Side: Products 02 and 04 */}
-              <div className="w-[38%] flex flex-col gap-12 md:gap-16 text-left">
-                <ProductCard product={products[1]} isActive={activeIndex === 1} alignRight={false} />
-                <ProductCard product={products[3]} isActive={activeIndex === 3} alignRight={false} />
-              </div>
-
+            <div className="w-full flex flex-col gap-2.5">
+              {internalProducts.map((product, idx) => (
+                <DialCard
+                  key={product.id}
+                  refCallback={(el) => {
+                    mobileCardRefs.current[idx] = el;
+                  }}
+                  index={idx}
+                  product={product}
+                  isNearest={nearestIndex === idx}
+                  smoothTransition={isClickTransition}
+                  onSelect={() => handleSelectProduct(idx)}
+                  compact
+                />
+              ))}
             </div>
-          ) : (
-            /* Mobile Stack Layout (Top Central Disk, 4 cards stacked tightly below) */
-            <div className="w-full flex flex-col items-center gap-4 mt-2">
-              
-              {/* Scaled-down Rotating Disk */}
-              <div className="w-48 h-48 relative flex items-center justify-center flex-none select-none my-1 flex-shrink-0">
-                
-                {/* Rotating Ring SVG */}
-                <svg
-                  ref={mobileRingRef}
-                  viewBox="0 0 200 200"
-                  className="absolute inset-0 w-full h-full text-cyan-500/30 transition-transform duration-75 ease-out select-none"
-                >
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="88"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeDasharray="8 6"
-                  />
-                  <circle
-                    cx="100"
-                    cy="100"
-                    r="72"
-                    fill="none"
-                    stroke="rgba(6, 182, 212, 0.15)"
-                    strokeWidth="1"
-                  />
-                  <line x1="100" y1="8" x2="100" y2="24" stroke="#06b6d4" strokeWidth="3" />
-                  <line x1="192" y1="100" x2="176" y2="100" stroke="#06b6d4" strokeWidth="3" />
-                  <line x1="100" y1="192" x2="100" y2="176" stroke="#06b6d4" strokeWidth="3" />
-                  <line x1="8" y1="100" x2="24" y2="100" stroke="#06b6d4" strokeWidth="3" />
-                </svg>
+          </div>
 
-                {/* Central Logo */}
-                <div className="relative z-10 w-24 h-24 rounded-full bg-black/60 border border-cyan-500/20 backdrop-blur-md flex items-center justify-center shadow-[0_0_20px_rgba(6,182,212,0.15)] flex-shrink-0">
-                  <img
-                    src="/logo.svg"
-                    alt="Zyrodev Logo"
-                    className="w-16 h-16 object-contain drop-shadow-[0_0_10px_rgba(6,182,212,0.8)] animate-pulse"
-                  />
-                </div>
+          {/* TABLET (640px-1023px): Compact Rotary Dial + Clockwise 2x2 Grid */}
+          <div className="hidden sm:flex lg:hidden w-full flex-col items-center gap-6">
+            <RotaryDial
+              svgRef={tabletDialRef}
+              sizeClass="w-48 h-48"
+              hubSizeClass="w-24 h-24"
+              logoClass="w-16"
+              nearestIndex={nearestIndex}
+              smoothTransition={isClickTransition}
+              onSelect={handleSelectProduct}
+              compact
+            />
 
-              </div>
-
-              {/* Vertical Cards Stack with custom gaps for mobile fitting */}
-              <div className="flex flex-col gap-4 w-full max-w-md flex-shrink-0">
-                {products.map((product, idx) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    isActive={activeIndex === idx}
-                    alignRight={false}
-                  />
-                ))}
-              </div>
-
+            {/* Clockwise 2x2 order: Top-Left 01, Top-Right 02, Bottom-Left 04, Bottom-Right 03 */}
+            <div className="w-full grid grid-cols-2 gap-4">
+              {[0, 1, 3, 2].map((idx) => (
+                <DialCard
+                  key={internalProducts[idx].id}
+                  refCallback={(el) => {
+                    tabletCardRefs.current[idx] = el;
+                  }}
+                  index={idx}
+                  product={internalProducts[idx]}
+                  isNearest={nearestIndex === idx}
+                  smoothTransition={isClickTransition}
+                  onSelect={() => handleSelectProduct(idx)}
+                />
+              ))}
             </div>
-          )}
+          </div>
 
+          {/* LAPTOP & TV (>= 1024px): Clockwise Symmetrical 3-Col Rotary Dial */}
+          <div className="hidden lg:flex w-full flex-row items-center justify-between gap-10 xl:gap-14">
+            {/* Left Side: 01 (top-left) and 04 (bottom-left) */}
+            <div className="w-[37%] flex flex-col gap-8">
+              <DialCard
+                refCallback={(el) => {
+                  desktopCardRefs.current[0] = el;
+                }}
+                index={0}
+                product={internalProducts[0]}
+                isNearest={nearestIndex === 0}
+                alignRight={true}
+                smoothTransition={isClickTransition}
+                onSelect={() => handleSelectProduct(0)}
+              />
+              <DialCard
+                refCallback={(el) => {
+                  desktopCardRefs.current[3] = el;
+                }}
+                index={3}
+                product={internalProducts[3]}
+                isNearest={nearestIndex === 3}
+                alignRight={true}
+                smoothTransition={isClickTransition}
+                onSelect={() => handleSelectProduct(3)}
+              />
+            </div>
+
+            {/* Center Precision Rotary Dial */}
+            <RotaryDial
+              svgRef={desktopDialRef}
+              sizeClass="w-72 h-72 xl:w-80 xl:h-80"
+              hubSizeClass="w-36 h-36 xl:w-40 xl:h-40"
+              logoClass="w-24 xl:w-28"
+              nearestIndex={nearestIndex}
+              smoothTransition={isClickTransition}
+              onSelect={handleSelectProduct}
+            />
+
+            {/* Right Side: 02 (top-right) and 03 (bottom-right) */}
+            <div className="w-[37%] flex flex-col gap-8">
+              <DialCard
+                refCallback={(el) => {
+                  desktopCardRefs.current[1] = el;
+                }}
+                index={1}
+                product={internalProducts[1]}
+                isNearest={nearestIndex === 1}
+                alignRight={false}
+                smoothTransition={isClickTransition}
+                onSelect={() => handleSelectProduct(1)}
+              />
+              <DialCard
+                refCallback={(el) => {
+                  desktopCardRefs.current[2] = el;
+                }}
+                index={2}
+                product={internalProducts[2]}
+                isNearest={nearestIndex === 2}
+                alignRight={false}
+                smoothTransition={isClickTransition}
+                onSelect={() => handleSelectProduct(2)}
+              />
+            </div>
+          </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function RotaryDial({
+  svgRef,
+  sizeClass,
+  hubSizeClass,
+  logoClass,
+  nearestIndex,
+  smoothTransition,
+  onSelect,
+  compact = false,
+}: {
+  svgRef: React.RefObject<SVGSVGElement>;
+  sizeClass: string;
+  hubSizeClass: string;
+  logoClass: string;
+  nearestIndex: number;
+  smoothTransition: boolean;
+  onSelect: (idx: number) => void;
+  compact?: boolean;
+}) {
+  return (
+    <div className={`${sizeClass} relative flex items-center justify-center flex-none select-none`}>
+      <svg
+        ref={svgRef}
+        viewBox="0 0 240 240"
+        className={`absolute inset-0 w-full h-full ${
+          smoothTransition ? 'transition-transform duration-500 ease-out' : ''
+        }`}
+        aria-hidden="true"
+      >
+        <circle
+          cx="120"
+          cy="120"
+          r="110"
+          fill="none"
+          stroke="rgba(11, 11, 12, 0.12)"
+          strokeWidth="1"
+        />
+        <circle
+          cx="120"
+          cy="120"
+          r="90"
+          fill="none"
+          stroke="rgba(11, 11, 12, 0.14)"
+          strokeWidth="1"
+        />
+        {DIAL_TICKS.map((tick, idx) => (
+          <line
+            key={idx}
+            x1={tick.x1}
+            y1={tick.y1}
+            x2={tick.x2}
+            y2={tick.y2}
+            stroke={tick.isMajor ? 'rgba(11, 11, 12, 0.38)' : 'rgba(11, 11, 12, 0.18)'}
+            strokeWidth={tick.isMajor ? '1.75' : '1'}
+            strokeLinecap="round"
+          />
+        ))}
+        <path
+          d="M 179.9 27.7 A 110 110 0 0 1 212.3 60.1"
+          fill="none"
+          stroke="#FF6B45"
+          strokeWidth="4"
+          strokeLinecap="round"
+        />
+        <polygon points="204.9,35.1 184.9,42.6 197.4,55.1" fill="#FF6B45" />
+      </svg>
+
+      {!compact &&
+        [
+          { idx: 0, pos: 'top-3 left-3', label: 'Select Product 01' },
+          { idx: 1, pos: 'top-3 right-3', label: 'Select Product 02' },
+          { idx: 2, pos: 'bottom-3 right-3', label: 'Select Product 03' },
+          { idx: 3, pos: 'bottom-3 left-3', label: 'Select Product 04' },
+        ].map((q) => (
+          <button
+            key={q.idx}
+            type="button"
+            onClick={() => onSelect(q.idx)}
+            aria-label={q.label}
+            className={`absolute ${q.pos} w-7 h-7 rounded-full border text-[10px] font-mono font-bold transition-all z-20 flex items-center justify-center ${
+              nearestIndex === q.idx
+                ? 'bg-coral border-coral text-ink scale-110 shadow-sm'
+                : 'bg-bone-elevated border-ink/20 text-ink-muted hover:border-coral hover:text-coral'
+            }`}
+          >
+            0{q.idx + 1}
+          </button>
+        ))}
+
+      <button
+        type="button"
+        onClick={() => onSelect((nearestIndex + 1) % internalProducts.length)}
+        className={`relative z-10 ${hubSizeClass} rounded-full bg-bone-elevated border border-ink/15 shadow-[0_14px_36px_rgba(11,11,12,0.08)] flex items-center justify-center hover:scale-[1.03] transition-transform duration-200 cursor-pointer`}
+        aria-label="Cycle through Zyrodev products"
+      >
+        <Image
+          src="/logo.svg"
+          alt="Zyrodev"
+          width={96}
+          height={55}
+          className={`${logoClass} h-auto object-contain`}
+        />
+      </button>
     </div>
   );
 }
 
-function ProductCard({
+function DialCard({
+  refCallback,
+  index,
   product,
-  isActive,
-  alignRight
+  isNearest,
+  alignRight = false,
+  smoothTransition,
+  onSelect,
+  compact = false,
 }: {
-  product: typeof products[0];
-  isActive: boolean;
-  alignRight: boolean;
+  refCallback: (el: HTMLButtonElement | null) => void;
+  index: number;
+  product: (typeof internalProducts)[number];
+  isNearest: boolean;
+  alignRight?: boolean;
+  smoothTransition: boolean;
+  onSelect: () => void;
+  compact?: boolean;
 }) {
+  const num = String(index + 1).padStart(2, '0');
+
   return (
-    <div
-      className={`p-4 md:p-6 rounded-xl border transition-all duration-500 flex flex-col w-full text-left relative z-10 ${
-        alignRight ? 'md:text-right' : 'md:text-left'
-      } ${
-        isActive
-          ? 'border-cyan-500/50 bg-cyan-950/20 opacity-100 shadow-[0_0_20px_rgba(6,182,212,0.25)] text-white scale-100'
-          : 'border-slate-800 bg-black/40 opacity-30 text-slate-500 scale-95'
-      }`}
+    <button
+      ref={refCallback}
+      type="button"
+      onClick={onSelect}
+      className={`w-full ${
+        compact ? 'p-3.5 rounded-xl' : 'p-5 lg:p-6 rounded-2xl'
+      } border-2 bg-bone-elevated flex flex-col text-left cursor-pointer ${
+        alignRight ? 'lg:text-right' : 'lg:text-left'
+      } ${smoothTransition ? 'transition-all duration-500 ease-out' : ''}`}
     >
-      {/* Title block */}
-      <div className={`flex items-center gap-3 mb-2 md:mb-3.5 w-full ${
-        alignRight ? 'md:justify-end' : 'md:justify-start'
-      }`}>
-        <span className={`font-mono text-xs md:text-sm font-bold ${
-          isActive ? 'text-cyan-400' : 'text-slate-600'
-        }`}>
-          {product.id}
+      <div
+        className={`flex items-center justify-between gap-2 ${
+          compact ? 'mb-1' : 'mb-2.5'
+        } w-full ${alignRight ? 'lg:flex-row-reverse' : ''}`}
+      >
+        <span
+          className={`font-mono ${
+            compact ? 'text-[10px]' : 'text-xs'
+          } font-bold tracking-widest uppercase transition-colors duration-200 ${
+            isNearest ? 'text-coral' : 'text-ink-muted'
+          }`}
+        >
+          {isNearest ? `ACTIVE · ${num}` : num}
         </span>
-        <h3 className="text-base md:text-xl font-bold tracking-wider uppercase select-none">
-          {product.title}
-        </h3>
+        {product.techStack && (
+          <span className="font-mono text-[10px] text-ink-muted truncate">
+            {product.techStack.split(' | ')[0]}
+          </span>
+        )}
       </div>
 
-      {/* Description Brief */}
-      <p className="text-xs md:text-[13px] md:leading-relaxed font-sans font-light select-none text-slate-400">
-        {product.brief}
+      <h3
+        className={`${
+          compact ? 'text-sm font-bold mb-0.5' : 'text-lg lg:text-xl font-bold mb-2'
+        } tracking-tight text-ink`}
+      >
+        {product.title}
+      </h3>
+
+      <p
+        className={`${
+          compact ? 'text-[11px] line-clamp-2' : 'text-xs lg:text-sm'
+        } text-ink-secondary leading-relaxed`}
+      >
+        {product.brief || product.description}
       </p>
-    </div>
+    </button>
   );
 }

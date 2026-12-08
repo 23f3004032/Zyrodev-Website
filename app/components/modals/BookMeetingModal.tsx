@@ -1,8 +1,7 @@
 'use client';
 
-import { useRef, useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import Lenis from 'lenis';
 
 interface BookMeetingModalProps {
   isOpen: boolean;
@@ -16,433 +15,606 @@ interface MeetingForm {
   agenda: string;
 }
 
-export default function BookMeetingModal({ isOpen, onClose }: BookMeetingModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+const FALLBACK_TIMEZONES = [
+  'Asia/Kolkata',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Toronto',
+  'Europe/London',
+  'Europe/Berlin',
+  'Europe/Paris',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+  'Pacific/Auckland',
+];
 
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** Convert a wall-clock date/time in an IANA timezone to an exact UTC Date. */
+function zonedWallTimeToUtcDate(
+  year: number,
+  monthZeroBased: number,
+  day: number,
+  hour24: number,
+  minute: number,
+  timeZone: string
+): Date {
+  let guess = Date.UTC(year, monthZeroBased, day, hour24, minute, 0);
+  const targetMs = Date.UTC(year, monthZeroBased, day, hour24, minute, 0);
+
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+  for (let pass = 0; pass < 2; pass++) {
+    const parts = fmt.formatToParts(new Date(guess));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+    const h = get('hour') === 24 ? 0 : get('hour');
+    const actualMs = Date.UTC(get('year'), get('month') - 1, get('day'), h, get('minute'), 0);
+    guess += targetMs - actualMs;
+  }
+
+  return new Date(guess);
+}
+
+function getTimezoneLabel(tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      timeZoneName: 'shortOffset',
+    }).formatToParts(new Date());
+    const offset = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+    return `${tz.replace(/_/g, ' ')} (${offset})`;
+  } catch {
+    return tz;
+  }
+}
+
+export default function BookMeetingModal({ isOpen, onClose }: BookMeetingModalProps) {
   const [formData, setFormData] = useState<MeetingForm>({
     name: '',
     email: '',
     company: '',
-    agenda: ''
+    agenda: '',
   });
-  
-  const [isLoading, setIsLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('');
 
-  // Custom Calendar (Preferred Date) state variables
-  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth());
+  const [clientTimeZone, setClientTimeZone] = useState('Asia/Kolkata');
+  const [tzSearch, setTzSearch] = useState('');
+  const [tzDropdownOpen, setTzDropdownOpen] = useState(false);
+
+  const [currentYear, setCurrentYear] = useState(() => new Date().getFullYear());
+  const [currentMonth, setCurrentMonth] = useState(() => new Date().getMonth());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
 
-  // Custom Time picker select states
-  const [selectedHour, setSelectedHour] = useState("10");
-  const [selectedMinute, setSelectedMinute] = useState("00");
-  const [selectedPeriod, setSelectedPeriod] = useState("AM");
+  const [selectedHour, setSelectedHour] = useState('10');
+  const [selectedMinute, setSelectedMinute] = useState('00');
+  const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>('AM');
 
-  const months = [
-    "January", "February", "March", "April", "May", "June", 
-    "July", "August", "September", "October", "November", "December"
-  ];
+  const [isLoading, setIsLoading] = useState(false);
+  const [bookingResult, setBookingResult] = useState<{
+    ok: boolean;
+    message: string;
+    meetLink?: string;
+    clientTime?: string;
+  } | null>(null);
 
-  // Effect to manage the modal's dedicated Lenis instance for scrolling on desktop
+  // Auto-detect visitor IANA timezone on mount
   useEffect(() => {
-    if (isOpen && scrollContainerRef.current) {
-      const modalLenis = new Lenis({
-        wrapper: scrollContainerRef.current,
-        smoothWheel: true,
-        duration: 1.2,
-      });
-
-      const raf = (time: number) => {
-        modalLenis.raf(time);
-        requestAnimationFrame(raf);
-      };
-      requestAnimationFrame(raf);
-      
-      return () => {
-        modalLenis.destroy();
-      };
+    try {
+      const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (detected) setClientTimeZone(detected);
+    } catch {
+      // Keep fallback
     }
-  }, [isOpen]);
+  }, []);
 
-  const getDaysInMonth = (year: number, month: number) => {
-    return new Date(year, month + 1, 0).getDate();
-  };
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, onClose]);
 
-  const getFirstDayOfMonth = (year: number, month: number) => {
-    return new Date(year, month, 1).getDay();
-  };
+  const allTimeZones = useMemo(() => {
+    try {
+      const intlAny = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+      if (typeof intlAny.supportedValuesOf === 'function') {
+        return intlAny.supportedValuesOf('timeZone');
+      }
+    } catch {
+      // Fallback below
+    }
+    return FALLBACK_TIMEZONES;
+  }, []);
 
-  const totalDays = getDaysInMonth(currentYear, currentMonth);
-  const firstDayIndex = getFirstDayOfMonth(currentYear, currentMonth);
+  const filteredTimeZones = useMemo(() => {
+    const q = tzSearch.trim().toLowerCase();
+    if (!q) return allTimeZones.slice(0, 60);
+    return allTimeZones.filter((tz) => tz.toLowerCase().includes(q)).slice(0, 60);
+  }, [allTimeZones, tzSearch]);
+
+  const totalDays = new Date(currentYear, currentMonth + 1, 0).getDate();
+  const firstDayIndex = new Date(currentYear, currentMonth, 1).getDay();
 
   const prevMonth = () => {
     if (currentMonth === 0) {
       setCurrentMonth(11);
-      setCurrentYear(prev => prev - 1);
+      setCurrentYear((p) => p - 1);
     } else {
-      setCurrentMonth(prev => prev - 1);
+      setCurrentMonth((p) => p - 1);
     }
   };
 
   const nextMonth = () => {
     if (currentMonth === 11) {
       setCurrentMonth(0);
-      setCurrentYear(prev => prev + 1);
+      setCurrentYear((p) => p + 1);
     } else {
-      setCurrentMonth(prev => prev + 1);
+      setCurrentMonth((p) => p + 1);
     }
   };
 
   const handleDateSelect = (day: number) => {
     const d = new Date(currentYear, currentMonth, day);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (d < today) return;
     setSelectedDate(d);
-    setCalendarOpen(false); // Close calendar overlay instantly on date select
+    setCalendarOpen(false);
+  };
+
+  const isDateDisabled = (day: number) => {
+    const d = new Date(currentYear, currentMonth, day);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return d < today;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
-    setStatusMessage('');
 
-    // Combine date and time to construct preferredDateTime parameter
-    let preferredDateTime = '';
-    if (selectedDate) {
-      const monthStr = (selectedDate.getMonth() + 1).toString().padStart(2, '0');
-      const dayStr = selectedDate.getDate().toString().padStart(2, '0');
-      const dateString = `${selectedDate.getFullYear()}-${monthStr}-${dayStr}`;
-      preferredDateTime = `${dateString} ${selectedHour}:${selectedMinute} ${selectedPeriod}`;
+    if (!selectedDate) {
+      setBookingResult({ ok: false, message: 'Please select a preferred date first.' });
+      setCalendarOpen(true);
+      return;
     }
+
+    setIsLoading(true);
+    setBookingResult(null);
+
+    let hour24 = parseInt(selectedHour, 10);
+    if (selectedPeriod === 'PM' && hour24 !== 12) hour24 += 12;
+    if (selectedPeriod === 'AM' && hour24 === 12) hour24 = 0;
+
+    const utcDate = zonedWallTimeToUtcDate(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate(),
+      hour24,
+      parseInt(selectedMinute, 10),
+      clientTimeZone
+    );
+
+    const clientDisplayTime = `${selectedDate.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })} at ${selectedHour}:${selectedMinute} ${selectedPeriod} (${clientTimeZone})`;
 
     try {
       const response = await fetch('/api/book-meeting', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...formData,
-          preferredDateTime: preferredDateTime
+          clientDateTimeISO: utcDate.toISOString(),
+          clientTimeZone,
+          preferredDateTime: clientDisplayTime,
         }),
       });
 
+      const data = await response.json();
+
       if (response.ok) {
-        setStatusMessage('YOUR REQUEST HAS BEEN ENCRYPTED AND TRANSMITTED.');
-        setFormData({
-          name: '',
-          email: '',
-          company: '',
-          agenda: ''
+        setBookingResult({
+          ok: true,
+          message: 'Meeting scheduled! Confirmation & calendar invite sent.',
+          meetLink: data.meetLink,
+          clientTime: clientDisplayTime,
         });
+        setFormData({ name: '', email: '', company: '', agenda: '' });
         setSelectedDate(null);
-        setSelectedHour("10");
-        setSelectedMinute("00");
-        setSelectedPeriod("AM");
-        setTimeout(() => {
-          onClose();
-          setStatusMessage('');
-        }, 2200);
       } else {
-        const errorData = await response.json();
-        setStatusMessage(errorData.message || 'TRANSMISSION FAILED. TRY AGAIN.');
+        setBookingResult({
+          ok: false,
+          message: data.message || 'Could not schedule meeting. Please try again.',
+        });
       }
-    } catch (error) {
-      console.error('An error occurred:', error);
-      setStatusMessage('TRANSMISSION ERROR. UNABLE TO ESTABLISH CONNECTION.');
+    } catch {
+      setBookingResult({
+        ok: false,
+        message: 'Network error. Please check your connection and try again.',
+      });
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value
-    });
-  };
-
-  if (!isOpen) return null;
+  const inputClass =
+    'w-full bg-bone-elevated border border-bone-border rounded-xl px-4 py-3 text-base sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-ink transition-colors';
 
   return (
     <AnimatePresence>
-      <motion.div
-        className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-4"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-      >
-        {/* Backdrop Close Capture */}
-        <div className="absolute inset-0 cursor-pointer" onClick={onClose} />
-
+      {isOpen && (
         <motion.div
-          ref={modalRef}
-          className="relative w-full max-w-2xl bg-slate-950 border border-slate-800 rounded-xl shadow-[0_0_40px_rgba(0,0,0,0.8)] flex flex-col max-h-[90vh] overflow-hidden z-10"
-          initial={{ scale: 0.95, opacity: 0, y: 15 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 0.95, opacity: 0, y: 15 }}
-          transition={{ duration: 0.25, ease: 'easeOut' }}
+          className="fixed inset-0 bg-ink/80 backdrop-blur-md z-50 flex items-end sm:items-center justify-center sm:p-4"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
         >
-          {/* Top accent glow line */}
-          <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-cyan-500/50 to-transparent pointer-events-none z-20" />
+          <div className="absolute inset-0 cursor-pointer" onClick={onClose} />
 
-          {/* Close button */}
-          <button 
-            onClick={onClose} 
-            className="absolute right-4 top-4 text-slate-500 hover:text-cyan-400 font-mono text-sm transition-colors focus:outline-none select-none z-20"
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="book-meeting-title"
+            className="relative w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] max-w-2xl bg-bone text-ink sm:rounded-3xl border border-ink/15 shadow-2xl flex flex-col overflow-hidden z-10"
+            initial={{ scale: 0.96, opacity: 0, y: 16 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.96, opacity: 0, y: 16 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
           >
-            ✕
-          </button>
-
-          {/* STATIC HEADER (Non-scrollable) */}
-          <div className="p-6 border-b border-slate-900 bg-slate-950 z-10 text-left select-none">
-            <h2 className="text-3xl font-extrabold tracking-tight text-white uppercase">
-              Book a Meeting
-            </h2>
-            <p className="text-slate-400 font-mono text-xs md:text-sm mt-2">
-              &gt; Schedule a direct tech consultation session
-            </p>
-          </div>
-
-          {/* SCROLLABLE CONTENT AREA (Lenis wrapper) */}
-          <div
-            ref={scrollContainerRef}
-            className="overflow-y-auto flex-1 p-6"
-          >
-            {/* Input Fields Form container */}
-            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">
-              
-              {/* Row 1: Full Name */}
-              <div className="text-left">
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Full Name *
-                </label>
-                <input 
-                  type="text" 
-                  name="name" 
-                  value={formData.name} 
-                  onChange={handleChange} 
-                  required 
-                  className="w-full bg-black/50 border border-slate-800 rounded-md px-4 py-2.5 text-slate-300 text-sm focus:outline-none focus:border-cyan-500 focus:shadow-[0_0_10px_rgba(6,182,212,0.2)] transition-all font-mono" 
-                  placeholder="root@user" 
-                />
+            {/* Header */}
+            <div className="px-6 py-5 sm:px-8 sm:py-6 border-b border-bone-border bg-bone flex items-start justify-between gap-4">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-coral font-semibold mb-1">
+                  24/7 Global Scheduling
+                </p>
+                <h2 id="book-meeting-title" className="text-2xl sm:text-3xl font-black tracking-tight text-ink">
+                  Book a Call
+                </h2>
+                <p className="text-ink-secondary text-xs sm:text-sm mt-1">
+                  Pick any time in your timezone — we&apos;ll email your meeting link.
+                </p>
               </div>
 
-              {/* Row 1: Email Address */}
-              <div className="text-left">
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Email Address *
-                </label>
-                <input 
-                  type="email" 
-                  name="email" 
-                  value={formData.email} 
-                  onChange={handleChange} 
-                  required 
-                  className="w-full bg-black/50 border border-slate-800 rounded-md px-4 py-2.5 text-slate-300 text-sm focus:outline-none focus:border-cyan-500 focus:shadow-[0_0_10px_rgba(6,182,212,0.2)] transition-all font-mono" 
-                  placeholder="user@domain.com" 
-                />
-              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-11 h-11 rounded-full border border-ink/15 bg-bone-elevated hover:bg-ink hover:text-bone text-ink flex items-center justify-center text-sm transition-colors flex-none"
+                aria-label="Close booking modal"
+              >
+                ✕
+              </button>
+            </div>
 
-              {/* Row 2: Company/Organization */}
-              <div className="text-left">
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Company/Organization
-                </label>
-                <input 
-                  type="text" 
-                  name="company" 
-                  value={formData.company} 
-                  onChange={handleChange} 
-                  className="w-full bg-black/50 border border-slate-800 rounded-md px-4 py-2.5 text-slate-300 text-sm focus:outline-none focus:border-cyan-500 focus:shadow-[0_0_10px_rgba(6,182,212,0.2)] transition-all font-mono" 
-                  placeholder="Your Org" 
-                />
-              </div>
-
-              {/* Row 2: Custom Preferred Date Selector Trigger */}
-              <div className={`text-left relative transition-all duration-300 ${calendarOpen ? 'pb-[200px] md:pb-[160px]' : ''}`}>
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Preferred Date *
-                </label>
-                
-                <div 
-                  onClick={() => setCalendarOpen(!calendarOpen)}
-                  className="w-full bg-black/50 border border-slate-800 rounded-md px-4 py-2.5 text-slate-300 text-sm focus:outline-none focus:border-cyan-500 focus:shadow-[0_0_10px_rgba(6,182,212,0.2)] transition-all font-mono cursor-pointer flex justify-between items-center select-none"
-                >
-                  <span className={selectedDate ? 'text-slate-300 font-bold' : 'text-slate-500'}>
-                    {selectedDate 
-                      ? `${selectedDate.getFullYear()}-${(selectedDate.getMonth() + 1).toString().padStart(2, '0')}-${selectedDate.getDate().toString().padStart(2, '0')}` 
-                      : 'Select Date'}
-                  </span>
-                  <span className="text-cyan-400 text-xs font-mono font-bold tracking-widest hover:text-white transition-colors">
-                    {calendarOpen ? '[ CLOSE ]' : '[ SELECT ]'}
-                  </span>
+            {/* Scrollable Body */}
+            <div data-lenis-prevent className="overflow-y-auto flex-1 p-6 sm:p-8">
+              {bookingResult?.ok ? (
+                <div className="rounded-2xl bg-bone-elevated border border-coral/40 p-6 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-full bg-coral text-ink flex items-center justify-center mx-auto font-bold text-xl">
+                    ✓
+                  </div>
+                  <h3 className="text-xl font-black text-ink">{bookingResult.message}</h3>
+                  {bookingResult.clientTime && (
+                    <p className="font-mono text-xs text-ink-secondary">
+                      {bookingResult.clientTime}
+                    </p>
+                  )}
+                  {bookingResult.meetLink && (
+                    <div className="p-4 rounded-xl bg-bone border border-bone-border space-y-2">
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+                        Your Video Meeting Link
+                      </p>
+                      <a
+                        href={bookingResult.meetLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block font-mono text-xs sm:text-sm text-coral hover:underline break-all font-semibold"
+                      >
+                        {bookingResult.meetLink}
+                      </a>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookingResult(null);
+                      onClose();
+                    }}
+                    className="px-6 py-3 min-h-[44px] rounded-full bg-ink text-bone text-sm font-semibold hover:bg-coral hover:text-ink transition-colors"
+                  >
+                    Done
+                  </button>
                 </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+                  {/* Auto-Detected Timezone Bar + Override */}
+                  <div className="col-span-1 md:col-span-2 relative">
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Your Timezone (Auto-Detected)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setTzDropdownOpen(!tzDropdownOpen)}
+                      className="w-full bg-bone-elevated border border-bone-border hover:border-ink/40 rounded-xl px-4 py-3 text-left flex items-center justify-between gap-3 text-xs sm:text-sm font-sans text-ink min-h-[44px]"
+                    >
+                      <span className="truncate">{getTimezoneLabel(clientTimeZone)}</span>
+                      <span className="text-coral font-semibold flex-none text-xs">
+                        {tzDropdownOpen ? 'Close ▲' : 'Change ▼'}
+                      </span>
+                    </button>
 
-                {/* Custom Datepicker Popover Card */}
-                {calendarOpen && (
-                  <>
-                    {/* Backdrop close capture */}
-                    <div className="fixed inset-0 z-40" onClick={() => setCalendarOpen(false)} />
-                    
-                    {/* Calendar container */}
-                    <div className="absolute left-0 right-0 mt-2 bg-slate-950 border border-slate-800 rounded-lg p-4 shadow-2xl z-50 text-slate-300 select-none">
-                      
-                      {/* Header Month / Year controls */}
-                      <div className="flex justify-between items-center mb-3">
-                        <button 
-                          type="button" 
-                          onClick={prevMonth} 
-                          className="text-cyan-400 hover:text-white px-2 py-0.5 font-bold font-mono text-xs focus:outline-none"
-                        >
-                          &lt;&lt;
-                        </button>
-                        <span className="font-mono text-xs uppercase tracking-wider font-bold select-none text-white">
-                          {months[currentMonth]} {currentYear}
-                        </span>
-                        <button 
-                          type="button" 
-                          onClick={nextMonth} 
-                          className="text-cyan-400 hover:text-white px-2 py-0.5 font-bold font-mono text-xs focus:outline-none"
-                        >
-                          &gt;&gt;
-                        </button>
-                      </div>
-
-                      {/* Weekday indicators */}
-                      <div className="grid grid-cols-7 gap-1 text-center font-mono text-[9px] text-slate-500 mb-2 select-none">
-                        <span>SU</span><span>MO</span><span>TU</span><span>WE</span><span>TH</span><span>FR</span><span>SA</span>
-                      </div>
-
-                      {/* Days matrix grid */}
-                      <div className="grid grid-cols-7 gap-1">
-                        {Array.from({ length: firstDayIndex }).map((_, idx) => (
-                          <span key={`empty-${idx}`} />
-                        ))}
-                        {Array.from({ length: totalDays }).map((_, idx) => {
-                          const day = idx + 1;
-                          const isSelected = selectedDate && 
-                                             selectedDate.getDate() === day && 
-                                             selectedDate.getMonth() === currentMonth && 
-                                             selectedDate.getFullYear() === currentYear;
-                          return (
+                    {tzDropdownOpen && (
+                      <div className="mt-2 p-3 rounded-2xl bg-bone-elevated border border-ink/20 shadow-xl space-y-2">
+                        <input
+                          type="text"
+                          value={tzSearch}
+                          onChange={(e) => setTzSearch(e.target.value)}
+                          placeholder="Search city or timezone (e.g. London, New_York, Kolkata)..."
+                          className="w-full bg-bone border border-bone-border rounded-lg px-3 py-2 text-base sm:text-xs font-mono text-ink focus:outline-none focus:border-ink"
+                        />
+                        <div className="max-h-44 overflow-y-auto space-y-1">
+                          {filteredTimeZones.map((tz) => (
                             <button
-                              key={`day-${day}`}
+                              key={tz}
                               type="button"
-                              onClick={() => handleDateSelect(day)}
-                              className={`p-1.5 font-mono text-xs rounded transition-all focus:outline-none ${
-                                isSelected 
-                                  ? 'bg-cyan-500 text-black font-bold shadow-[0_0_10px_rgba(6,182,212,0.45)]'
-                                  : 'hover:bg-cyan-500/10 text-slate-400 hover:text-white'
+                              onClick={() => {
+                                setClientTimeZone(tz);
+                                setTzDropdownOpen(false);
+                                setTzSearch('');
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-lg font-mono text-xs transition-colors ${
+                                tz === clientTimeZone
+                                  ? 'bg-coral text-ink font-semibold'
+                                  : 'hover:bg-ink/5 text-ink-secondary'
                               }`}
                             >
-                              {day.toString().padStart(2, '0')}
+                              {getTimezoneLabel(tz)}
                             </button>
-                          );
-                        })}
+                          ))}
+                        </div>
                       </div>
+                    )}
+                  </div>
 
+                  {/* Full Name */}
+                  <div>
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Full Name<span className="text-coral ml-0.5">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      name="name"
+                      value={formData.name}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      required
+                      className={inputClass}
+                      placeholder="Alex Rivera"
+                    />
+                  </div>
+
+                  {/* Email */}
+                  <div>
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Email Address<span className="text-coral ml-0.5">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      name="email"
+                      value={formData.email}
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      required
+                      className={inputClass}
+                      placeholder="alex@company.com"
+                    />
+                  </div>
+
+                  {/* Company */}
+                  <div className="col-span-1 md:col-span-2">
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Company / Organization
+                    </label>
+                    <input
+                      type="text"
+                      name="company"
+                      value={formData.company}
+                      onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                      className={inputClass}
+                      placeholder="Your Company (Optional)"
+                    />
+                  </div>
+
+                  {/* Preferred Date */}
+                  <div className="relative">
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Preferred Date<span className="text-coral ml-0.5">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarOpen(!calendarOpen)}
+                      className={`${inputClass} flex items-center justify-between cursor-pointer text-left min-h-[46px]`}
+                    >
+                      <span className={selectedDate ? 'text-ink font-medium' : 'text-ink-muted'}>
+                        {selectedDate
+                          ? selectedDate.toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })
+                          : 'Select date'}
+                      </span>
+                      <svg
+                        className="w-4 h-4 text-coral flex-none"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="4" width="18" height="18" rx="3" strokeWidth="2" />
+                        <path d="M16 2v4M8 2v4M3 10h18" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                    </button>
+
+                    {calendarOpen && (
+                      <div className="absolute left-0 top-full mt-1.5 z-30 w-[236px] p-3 rounded-2xl bg-bone-elevated border border-ink/20 shadow-[0_20px_50px_rgba(11,11,12,0.22)]">
+                        <div className="flex items-center justify-between mb-2">
+                          <button
+                            type="button"
+                            onClick={prevMonth}
+                            className="w-7 h-7 rounded-full hover:bg-ink/10 flex items-center justify-center text-ink text-xs"
+                            aria-label="Previous month"
+                          >
+                            ←
+                          </button>
+                          <span className="font-mono text-[11px] font-bold text-ink">
+                            {MONTHS[currentMonth]} {currentYear}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={nextMonth}
+                            className="w-7 h-7 rounded-full hover:bg-ink/10 flex items-center justify-center text-ink text-xs"
+                            aria-label="Next month"
+                          >
+                            →
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-0.5 text-center font-mono text-[9px] text-ink-muted mb-1">
+                          {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
+                            <div key={d}>{d}</div>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-0.5 text-center justify-items-center">
+                          {Array.from({ length: firstDayIndex }).map((_, i) => (
+                            <div key={`empty-${i}`} className="w-7 h-7" />
+                          ))}
+                          {Array.from({ length: totalDays }, (_, i) => i + 1).map((day) => {
+                            const disabled = isDateDisabled(day);
+                            const isSelected =
+                              selectedDate?.getDate() === day &&
+                              selectedDate?.getMonth() === currentMonth &&
+                              selectedDate?.getFullYear() === currentYear;
+                            return (
+                              <button
+                                key={day}
+                                type="button"
+                                disabled={disabled}
+                                onClick={() => handleDateSelect(day)}
+                                className={`w-7 h-7 rounded-full font-mono text-[11px] transition-colors flex items-center justify-center ${
+                                  isSelected
+                                    ? 'bg-coral text-ink font-bold'
+                                    : disabled
+                                    ? 'text-ink-muted/40 cursor-not-allowed'
+                                    : 'hover:bg-ink hover:text-bone text-ink'
+                                }`}
+                              >
+                                {day}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Preferred Local Time */}
+                  <div>
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Preferred Time (Your Local)<span className="text-coral ml-0.5">*</span>
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={selectedHour}
+                        onChange={(e) => setSelectedHour(e.target.value)}
+                        className={`${inputClass} px-2 text-center`}
+                        aria-label="Hour"
+                      >
+                        {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map(
+                          (h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          )
+                        )}
+                      </select>
+                      <select
+                        value={selectedMinute}
+                        onChange={(e) => setSelectedMinute(e.target.value)}
+                        className={`${inputClass} px-2 text-center`}
+                        aria-label="Minute"
+                      >
+                        {['00', '15', '30', '45'].map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={selectedPeriod}
+                        onChange={(e) => setSelectedPeriod(e.target.value as 'AM' | 'PM')}
+                        className={`${inputClass} px-2 text-center`}
+                        aria-label="AM or PM"
+                      >
+                        <option value="AM">AM</option>
+                        <option value="PM">PM</option>
+                      </select>
                     </div>
-                  </>
-                )}
-              </div>
-
-              {/* Row 3: Dedicated Time Select Inputs */}
-              <div className="text-left col-span-1 md:col-span-2">
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Preferred Time *
-                </label>
-                
-                <div className="flex gap-2">
-                  {/* Hour Select */}
-                  <div className="flex-1 flex flex-col">
-                    <label className="text-[8px] font-mono text-slate-600 mb-1 uppercase">Hour</label>
-                    <select 
-                      value={selectedHour}
-                      onChange={(e) => setSelectedHour(e.target.value)}
-                      className="w-full bg-black/50 border border-slate-800 rounded px-2.5 py-2.5 font-mono text-sm text-slate-300 focus:outline-none focus:border-cyan-500 cursor-pointer"
-                    >
-                      {Array.from({ length: 12 }).map((_, i) => {
-                        const val = (i + 1).toString().padStart(2, '0');
-                        return <option key={val} value={val} className="bg-slate-950 text-slate-300">{val}</option>;
-                      })}
-                    </select>
                   </div>
 
-                  {/* Minute Select */}
-                  <div className="flex-1 flex flex-col">
-                    <label className="text-[8px] font-mono text-slate-600 mb-1 uppercase">Minute</label>
-                    <select
-                      value={selectedMinute}
-                      onChange={(e) => setSelectedMinute(e.target.value)}
-                      className="w-full bg-black/50 border border-slate-800 rounded px-2.5 py-2.5 font-mono text-sm text-slate-300 focus:outline-none focus:border-cyan-500 cursor-pointer"
-                    >
-                      {Array.from({ length: 12 }).map((_, i) => {
-                        const val = (i * 5).toString().padStart(2, '0');
-                        return <option key={val} value={val} className="bg-slate-950 text-slate-300">{val}</option>;
-                      })}
-                    </select>
+                  {/* Agenda */}
+                  <div className="col-span-1 md:col-span-2">
+                    <label className="block font-sans text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                      Meeting Agenda<span className="text-coral ml-0.5">*</span>
+                    </label>
+                    <textarea
+                      name="agenda"
+                      value={formData.agenda}
+                      onChange={(e) => setFormData({ ...formData, agenda: e.target.value })}
+                      required
+                      rows={3}
+                      className={`${inputClass} resize-none leading-relaxed`}
+                      placeholder="Briefly describe what you'd like to discuss (Web, Mobile, AI, or Product)..."
+                    />
                   </div>
 
-                  {/* Period Select */}
-                  <div className="flex-1 flex flex-col">
-                    <label className="text-[8px] font-mono text-slate-600 mb-1 uppercase">Period</label>
-                    <select
-                      value={selectedPeriod}
-                      onChange={(e) => setSelectedPeriod(e.target.value)}
-                      className="w-full bg-black/50 border border-slate-800 rounded px-2.5 py-2.5 font-mono text-sm text-slate-300 focus:outline-none focus:border-cyan-500 cursor-pointer"
-                    >
-                      <option value="AM" className="bg-slate-950 text-slate-300">AM</option>
-                      <option value="PM" className="bg-slate-950 text-slate-300">PM</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
+                  <button
+                    type="submit"
+                    disabled={isLoading}
+                    className="col-span-1 md:col-span-2 mt-1 min-h-[48px] rounded-full bg-coral hover:bg-coral-hover text-ink font-semibold text-sm tracking-wide shadow-[0_6px_20px_rgba(255,107,69,0.28)] transition-all disabled:opacity-50"
+                  >
+                    {isLoading ? 'Scheduling Call...' : 'Confirm & Get Meeting Link'}
+                  </button>
 
-              {/* Row 4: Meeting Agenda */}
-              <div className="col-span-1 md:col-span-2 text-left">
-                <label className="block text-slate-400 font-mono text-xs uppercase tracking-wider mb-2 select-none">
-                  Meeting Agenda *
-                </label>
-                <textarea 
-                  name="agenda" 
-                  value={formData.agenda} 
-                  onChange={handleChange} 
-                  required 
-                  rows={3} 
-                  className="w-full bg-black/50 border border-slate-800 rounded-md px-4 py-2.5 text-slate-300 text-sm focus:outline-none focus:border-cyan-500 focus:shadow-[0_0_10px_rgba(6,182,212,0.2)] transition-all font-mono resize-none leading-relaxed" 
-                  placeholder="Please describe targets, questions, and project parameters..." 
-                />
-              </div>
-
-              {/* Submit execution command */}
-              <button 
-                type="submit"
-                disabled={isLoading}
-                className="w-full col-span-1 md:col-span-2 mt-2 bg-cyan-500/10 border border-cyan-500 text-cyan-400 font-mono text-sm tracking-widest uppercase py-3 rounded-md hover:bg-cyan-500 hover:text-black hover:shadow-[0_0_20px_rgba(6,182,212,0.5)] transition-all duration-300 select-none cursor-pointer"
-              >
-                {isLoading ? 'SENDING...' : '[ SEND REQUEST ]'}
-              </button>
-
-              {/* Status alerts logs output */}
-              {statusMessage && (
-                <div className="col-span-1 md:col-span-2 text-center text-xs font-mono select-none py-1">
-                  <span className={statusMessage.includes('TRANSMITTED') ? 'text-green-400' : 'text-red-400'}>
-                    &gt; {statusMessage}
-                  </span>
-                </div>
+                  {bookingResult && !bookingResult.ok && (
+                    <div className="col-span-1 md:col-span-2 text-center text-xs sm:text-sm font-medium py-2 px-4 rounded-xl bg-red-500/10 text-red-800 border border-red-500/30">
+                      {bookingResult.message}
+                    </div>
+                  )}
+                </form>
               )}
-
-              <p className="col-span-1 md:col-span-2 text-slate-500 text-xs text-center font-mono select-none mt-2">
-                Note: Calendar dispatch coordinates will be issued within 24 hours.
-              </p>
-
-            </form>
-          </div>
-
+            </div>
+          </motion.div>
         </motion.div>
-      </motion.div>
+      )}
     </AnimatePresence>
   );
 }

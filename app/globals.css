@@ -16,8 +16,8 @@ html {
 
 body {
   font-family: 'Satoshi', 'Inter', sans-serif;
-  background-color: #111111;
-  color: white;
+  background-color: #ECE8DF;
+  color: #0B0B0C;
   overflow-x: hidden;
   /* Optimize rendering performance */
   -webkit-font-smoothing: antialiased;
@@ -33,8 +33,10 @@ body {
 }
 
 /* Optimize scroll performance */
-body, html {
-  scroll-behavior: auto; /* Let Lenis handle smooth scrolling */
+body,
+html {
+  scroll-behavior: auto;
+  /* Let Lenis handle smooth scrolling */
   will-change: auto;
 }
 
@@ -65,29 +67,42 @@ html.lenis {
 }
 
 ::-webkit-scrollbar-track {
-  background: #1a1a1a;
+  background: #ECE8DF;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #06b6d4;
+  background: #FF6B45;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #0891b2;
+  background: #E85732;
 }
 
-/* Glassmorphism utility classes */
+/* Accessible keyboard & D-pad focus indicator */
+:focus-visible {
+  outline: 2px solid #FF6B45;
+  outline-offset: 2px;
+}
+
+/* Reduced motion safeguard */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Glassmorphism utility class */
 .glass {
   background: rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.2);
-}
-
-.glass-cyan {
-  background: rgba(6, 182, 212, 0.1);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(6, 182, 212, 0.3);
 }
 
 /* Video styles */
@@ -117,6 +132,7 @@ video {
     opacity: 0;
     transform: translateY(20px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -132,27 +148,11 @@ video {
     opacity: 0;
     transform: translateY(50px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-/* Text gradient */
-.text-gradient {
-  background: linear-gradient(135deg, #06b6d4, #67e8f9);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-/* Glow effect */
-.glow {
-  box-shadow: 0 0 20px rgba(6, 182, 212, 0.3);
-}
-
-.glow:hover {
-  box-shadow: 0 0 30px rgba(6, 182, 212, 0.5);
 }
 
 /* Ensure video phone mockups are completely stable - never disappear */
@@ -171,4 +171,4 @@ video {
 .modal-scroll-content {
   scroll-behavior: smooth;
   overscroll-behavior: contain;
-}
+}

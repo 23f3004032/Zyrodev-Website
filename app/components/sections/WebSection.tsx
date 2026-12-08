@@ -1,160 +1,437 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import Link from 'next/link';
+import { webProjects } from '../../lib/data';
+import { Project } from '../../lib/types';
+import LazyVideo from '../ui/LazyVideo';
 
-const projects = [
-  { id: 1, name: "TutorSolve", type: "Marketplace Architecture", brief: "End-to-end development of a comprehensive educational marketplace with real-time matching.", url: '/portfolio/tutorsolve' },
-  { id: 2, name: "Bean HR", type: "Web Redesign & Domain Setup", brief: "Complete UI/UX overhaul and robust domain architecture for a modern HR platform.", url: '/portfolio/beanhr' },
-  { id: 3, name: "Marine Cargo", type: "Logistics Software", brief: "Custom digital platform engineered to streamline marine cargo agency operations and tracking.", url: '/portfolio/marinecargo' },
-  { id: 4, name: "YahviAura", type: "Event Digital Platform", brief: "Service agreement execution and full digital platform build for premium event management.", url: '/portfolio/yahviaura' },
-  { id: 5, name: "Plutope", type: "SaaS Platform", brief: "Empowering crypto freedom with a high-performance web architecture.", url: '/portfolio/plutope' }
+interface WebSectionProps {
+  onOpenPortfolio?: () => void;
+}
+
+const FEATURED_WEB_IDS = [
+  { id: 'web-03', subtitle: 'EdTech Marketplace' },
+  { id: 'web-04', subtitle: 'Enterprise HR Portal' },
+  { id: 'web-16', subtitle: 'Global Trade Platform' },
+  { id: 'web-01', subtitle: 'Luxury Event Platform' },
+  { id: 'web-13', subtitle: 'Web3 & Fintech Suite' },
 ];
 
-export default function WebSection() {
-  const [selectedProject, setSelectedProject] = useState<typeof projects[0] | null>(null);
+const featuredProjects = FEATURED_WEB_IDS.map((meta) => {
+  const found = webProjects.find((p) => p.id === meta.id) || webProjects[0];
+  return { ...found, subtitle: meta.subtitle };
+});
 
-  const isPaused = selectedProject !== null;
+function toSlug(title: string) {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+
+export default function WebSection({ onOpenPortfolio }: WebSectionProps) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [caseStudyProject, setCaseStudyProject] = useState<(Project & { subtitle?: string }) | null>(null);
+  const mobileCarouselRef = useRef<HTMLDivElement>(null);
+
+  const activeProject = featuredProjects[activeIndex];
+
+  useEffect(() => {
+    if (!caseStudyProject) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCaseStudyProject(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [caseStudyProject]);
+
+  // Sync mobile swipe scroll position with activeIndex so only 1 video decodes at a time
+  const handleMobileScroll = () => {
+    const el = mobileCarouselRef.current;
+    if (!el) return;
+    const cardWidth = el.clientWidth * 0.85;
+    if (cardWidth <= 0) return;
+    const nextIdx = Math.min(
+      featuredProjects.length - 1,
+      Math.max(0, Math.round(el.scrollLeft / cardWidth))
+    );
+    if (nextIdx !== activeIndex) {
+      setActiveIndex(nextIdx);
+    }
+  };
+
+  const techList = activeProject.techStack ? activeProject.techStack.split(' | ') : [];
 
   return (
-    <section 
-      className="py-20 bg-gradient-to-b from-gray-900 to-slate-900 overflow-visible relative border-t border-slate-900/60"
+    <section
       id="web-development"
+      className="py-16 sm:py-20 lg:py-24 bg-ink-surface text-bone overflow-hidden relative"
     >
-      {/* Dynamic inline styles to keep the infinite horizontal marquee completely self-contained */}
-      <style dangerouslySetInnerHTML={{ __html: `
-        @keyframes infinite-scroll {
-          0% { transform: translate3d(0, 0, 0); }
-          100% { transform: translate3d(-16.6666%, 0, 0); }
-        }
-        .hide-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-        .hide-scrollbar {
-          -ms-overflow-style: none;
-          scrollbar-width: none;
-        }
-      `}} />
-
-      <div className="container mx-auto px-6">
-        {/* Header Block */}
-        <div className="flex flex-col items-center justify-center text-center mb-16">
-          <h2 className="text-5xl font-extrabold text-cyan-400 mb-4">Web Development</h2>
-          <p className="text-slate-400 max-w-2xl">
-            Building powerful web applications that drive business growth. Our full-stack solutions combine cutting-edge technology with exceptional user experiences.
+      <div className="container mx-auto px-4 sm:px-6 lg:px-10 max-w-7xl">
+        {/* Section Header */}
+        <div className="mb-10 sm:mb-14 text-left">
+          <p className="font-mono text-xs sm:text-sm uppercase tracking-[0.18em] text-coral font-semibold mb-2">
+            02 // Architectural Web
           </p>
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+            <h2 className="text-[clamp(2rem,5vw,3.5rem)] font-black tracking-tight text-bone leading-none">
+              Web Development
+            </h2>
+            <p className="text-bone/70 text-sm sm:text-base max-w-xl leading-relaxed">
+              High-precision web platforms engineered for speed, resilience, and conversion across every viewport.
+            </p>
+          </div>
         </div>
 
-        {/* Infinite Loop Marquee Showcase - Overflow hidden prevents scrollbar alignment bugs */}
-        <div className="w-full overflow-hidden relative py-6">
-          <div className={`flex w-max animate-[infinite-scroll_25s_linear_infinite] hover:[animation-play-state:paused] ${isPaused ? '[animation-play-state:paused]' : ''}`}>
-            
-            {/* Duplicated mapped array (6 copies) driving a seamless never-ending marquee */}
-            {[...projects, ...projects, ...projects, ...projects, ...projects, ...projects].map((project, index) => (
-              <div
-                key={`blade-${project.id}-${index}`}
-                onClick={() => setSelectedProject(project)}
-                className="relative h-80 w-32 flex-none bg-black/40 backdrop-blur-md border border-cyan-500/20 rounded-xl overflow-hidden cursor-pointer group hover:border-cyan-400 transition-colors duration-300 flex flex-col justify-between mx-2 md:mx-3 select-none"
+        {/* MOBILE (< 640px): Swipeable Horizontal Card Carousel (1 active video at a time) */}
+        <div className="sm:hidden">
+          <div
+            ref={mobileCarouselRef}
+            onScroll={handleMobileScroll}
+            className="flex gap-4 overflow-x-auto snap-x snap-mandatory hide-scrollbar pb-4 -mx-4 px-4"
+          >
+            {featuredProjects.map((project, idx) => {
+              const stack = project.techStack ? project.techStack.split(' | ').slice(0, 3) : [];
+              return (
+                <div
+                  key={project.id}
+                  className="snap-center flex-none w-[85vw] rounded-2xl bg-ink-card border border-white/10 overflow-hidden flex flex-col"
+                >
+                  {/* Browser Top Bar */}
+                  <div className="px-3.5 py-2.5 bg-ink border-b border-white/10 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-white/20" />
+                      <span className="w-2 h-2 rounded-full bg-white/20" />
+                      <span className="w-2 h-2 rounded-full bg-coral" />
+                    </div>
+                    <span className="font-mono text-[10px] text-bone/50 truncate ml-3">
+                      zyrodev.com/work/{toSlug(project.title)}
+                    </span>
+                  </div>
+
+                  {/* Native 21:10 Demo Preview (zero zoom/cropping) */}
+                  <div className="relative aspect-[21/10] w-full bg-ink">
+                    <LazyVideo
+                      src={project.videoUrl || ''}
+                      alt={project.title}
+                      className="w-full h-full object-contain bg-ink"
+                      sizes="(max-width: 640px) 100vw, 1280px"
+                      active={idx === activeIndex}
+                    />
+                  </div>
+
+                  {/* Subtle Taskbar Strip */}
+                  <div className="px-3.5 py-1.5 bg-ink border-y border-white/10 flex items-center justify-between text-[9px] font-mono text-bone/45">
+                    <span>HD PREVIEW</span>
+                    <span>{project.subtitle}</span>
+                  </div>
+
+                  {/* Card Details */}
+                  <div className="p-4 flex flex-col flex-1 justify-between gap-4">
+                    <div>
+                      <div className="font-mono text-[11px] text-coral uppercase tracking-wider mb-1">
+                        {String(idx + 1).padStart(2, '0')} · {project.subtitle}
+                      </div>
+                      <h3 className="text-xl font-bold text-bone mb-2">{project.title}</h3>
+                      <p className="text-bone/70 text-xs leading-relaxed line-clamp-3">
+                        {project.description}
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {stack.map((tech) => (
+                          <span
+                            key={tech}
+                            className="px-2.5 py-1 rounded-full border border-white/15 bg-white/5 font-mono text-[10px] text-bone/80"
+                          >
+                            {tech}
+                          </span>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCaseStudyProject(project)}
+                        className="w-full min-h-[44px] rounded-full bg-coral hover:bg-coral-hover text-ink font-semibold text-xs tracking-wide transition-colors"
+                      >
+                        View Case Study
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between mt-3">
+            <div className="flex items-center gap-1.5">
+              {featuredProjects.map((proj, idx) => (
+                <button
+                  key={proj.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveIndex(idx);
+                    mobileCarouselRef.current?.scrollTo({
+                      left: idx * mobileCarouselRef.current.clientWidth * 0.85,
+                      behavior: 'smooth',
+                    });
+                  }}
+                  className="py-2 px-0.5"
+                  aria-label={`Select ${proj.title}`}
+                >
+                  <span
+                    className={`block h-1.5 rounded-full transition-all duration-300 ${
+                      idx === activeIndex ? 'w-7 bg-coral' : 'w-2 bg-white/25'
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+            {onOpenPortfolio && (
+              <button
+                type="button"
+                onClick={onOpenPortfolio}
+                className="px-4 py-2 min-h-[44px] rounded-full border border-white/25 text-bone text-xs font-medium hover:border-coral hover:text-coral transition-colors"
               >
-                {/* Glowing Monolith Top Accent */}
-                <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-cyan-500 to-transparent opacity-50 group-hover:opacity-100 transition-opacity duration-300" />
+                All {webProjects.length} Projects →
+              </button>
+            )}
+          </div>
+        </div>
 
-                {/* Top Node Indicator Detail */}
-                <div className="flex items-center justify-between w-full p-4 z-10">
-                  <div className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#06b6d4] animate-pulse" />
-                  <div className="font-mono text-[9px] text-slate-600 tracking-wider">
-                    SYS_MON_0{project.id}
-                  </div>
+        {/* TABLET (640px-1023px): Top Selector Pills + Full-Width Stage */}
+        {/* LAPTOP & TV (>= 1024px): 38% Selector Rail + 62% Browser Preview Stage */}
+        <div className="hidden sm:flex flex-col lg:flex-row gap-6 lg:gap-10 items-stretch">
+          {/* Selector Rail / Pill Strip */}
+          <div className="w-full lg:w-[38%] flex flex-col justify-between gap-6">
+            <div className="flex lg:flex-col gap-2.5 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 hide-scrollbar">
+              {featuredProjects.map((project, idx) => {
+                const isActive = idx === activeIndex;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => setActiveIndex(idx)}
+                    className={`group relative flex-none lg:w-full text-left px-4 sm:px-5 py-3.5 lg:py-4 rounded-2xl border transition-all duration-200 flex items-center justify-between gap-4 min-h-[44px] ${
+                      isActive
+                        ? 'bg-ink-card border-white/20 text-bone shadow-[0_12px_32px_rgba(0,0,0,0.35)]'
+                        : 'bg-transparent border-white/5 hover:border-white/15 text-bone/60 hover:text-bone'
+                    }`}
+                  >
+                    {/* Coral Active Left Bar */}
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="hidden lg:block absolute left-0 top-3 bottom-3 w-1 rounded-r-full bg-coral"
+                      />
+                    )}
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span
+                        className={`font-mono text-sm font-bold flex-shrink-0 ${
+                          isActive ? 'text-coral' : 'text-bone/35 group-hover:text-bone/60'
+                        }`}
+                      >
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-base lg:text-lg font-bold truncate">
+                          {project.title}
+                        </div>
+                        <div className="text-xs text-bone/55 truncate hidden lg:block">
+                          {project.subtitle}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className={`hidden lg:inline-block text-sm transition-transform duration-200 ${
+                        isActive ? 'text-coral translate-x-0.5' : 'text-bone/25 group-hover:text-bone/50'
+                      }`}
+                    >
+                      →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {onOpenPortfolio && (
+              <button
+                type="button"
+                onClick={onOpenPortfolio}
+                className="self-start px-6 py-3 min-h-[44px] rounded-full border border-white/25 hover:border-coral text-bone hover:text-coral text-sm font-medium transition-colors duration-200"
+              >
+                Browse All {webProjects.length} Web Projects →
+              </button>
+            )}
+          </div>
+
+          {/* Right Laptop / Browser Preview Stage (1 active video at a time) */}
+          <div className="w-full lg:w-[62%] rounded-2xl bg-ink-card border border-white/10 overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.45)] flex flex-col">
+            {/* Complete Top Browser Chrome (Tab Strip + Search/Address Bar) */}
+            <div className="bg-ink border-b border-white/10">
+              <div className="px-4 sm:px-5 pt-2.5 pb-1.5 flex items-center justify-between gap-4 border-b border-white/5">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-white/20" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-white/20" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-coral" />
                 </div>
-
-                {/* Center Stark White Monolithic Rotated Name */}
-                <div className="flex-1 flex items-center justify-center relative">
-                  <h3 className="text-white font-bold tracking-widest text-xl uppercase whitespace-nowrap -rotate-90 origin-center select-none group-hover:text-cyan-400 transition-colors duration-300">
-                    {project.name}
-                  </h3>
+                <div className="px-3 py-1 rounded-t-lg bg-ink-card border border-b-0 border-white/10 font-mono text-[11px] text-bone/80 truncate max-w-[220px]">
+                  {activeProject.title} — Work
                 </div>
-
-                {/* Bottom Node Decryption Metadata */}
-                <div className="w-full flex flex-col items-center gap-1.5 p-4 z-10">
-                  <div className="flex gap-1 w-full justify-center">
-                    <div className="h-0.5 w-4 bg-slate-800 group-hover:bg-cyan-500/50 transition-colors" />
-                    <div className="h-0.5 w-1.5 bg-slate-800 group-hover:bg-cyan-500/50 transition-colors" />
-                    <div className="h-0.5 w-6 bg-slate-800 group-hover:bg-cyan-500/50 transition-colors" />
-                  </div>
-                  <div className="text-[8px] md:text-[9px] font-mono text-slate-500 uppercase tracking-widest text-center truncate w-full group-hover:text-cyan-400/80 transition-colors">
-                    {project.type.split(' ')[0]}
-                  </div>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-coral hidden sm:inline">
+                  Local Demo
+                </span>
+              </div>
+              <div className="px-4 sm:px-5 py-2 flex items-center gap-3">
+                <div className="hidden sm:flex items-center gap-2 text-bone/35 text-xs select-none" aria-hidden="true">
+                  <span>←</span>
+                  <span>→</span>
+                  <span>↻</span>
+                </div>
+                <div className="flex-1 px-3.5 py-1 rounded-full bg-white/5 border border-white/10 flex items-center justify-center gap-2 font-mono text-[11px] text-bone/65 truncate">
+                  <svg className="w-3 h-3 text-coral flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                    <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
+                  </svg>
+                  <span className="truncate">https://zyrodev.com/work/{toSlug(activeProject.title)}</span>
                 </div>
               </div>
-            ))}
+            </div>
 
+            {/* Native 21:10 Demo Stage (matches 1280x610 recordings 1:1 with zero crop) */}
+            <div className="relative aspect-[21/10] w-full bg-ink">
+              <LazyVideo
+                src={activeProject.videoUrl || ''}
+                alt={activeProject.title}
+                className="w-full h-full object-contain bg-ink"
+                sizes="(max-width: 640px) 100vw, 1280px"
+              />
+            </div>
+
+            {/* Minimalist Bottom Studio Taskbar Strip */}
+            <div className="px-4 sm:px-5 py-1.5 bg-ink border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-bone/45 select-none">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-sm bg-coral/80" />
+                <span>ZYRODEV STUDIO OS</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span>1280×610 NATIVE</span>
+                <span className="text-coral">● LIVE</span>
+              </div>
+            </div>
+
+            {/* Brief, Tech Pills & CTA */}
+            <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-5 border-t border-white/10">
+              <div className="space-y-3 flex-1 min-w-0">
+                <p className="text-bone/80 text-sm leading-relaxed">
+                  {activeProject.description}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {techList.map((tech) => (
+                    <span
+                      key={tech}
+                      className="px-3 py-1 rounded-full border border-white/15 bg-white/5 font-mono text-xs text-bone/80"
+                    >
+                      {tech}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCaseStudyProject(activeProject)}
+                className="flex-none px-6 py-3 min-h-[44px] rounded-full bg-coral hover:bg-coral-hover text-ink font-semibold text-sm tracking-wide shadow-[0_6px_20px_rgba(255,107,69,0.28)] transition-all duration-200 whitespace-nowrap"
+              >
+                View Case Study
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Terminal Modal Dialog Overlay */}
+      {/* Case Study Detail Modal (Warm Bone Editorial Dialog) */}
       <AnimatePresence>
-        {selectedProject && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-            
-            {/* Backdrop close capture */}
-            <div 
-              className="absolute inset-0 cursor-pointer" 
-              onClick={() => setSelectedProject(null)} 
+        {caseStudyProject && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-ink/80 backdrop-blur-sm">
+            <div
+              className="absolute inset-0 cursor-pointer"
+              onClick={() => setCaseStudyProject(null)}
             />
-
-            {/* Modal Content */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              initial={{ opacity: 0, scale: 0.95, y: 14 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              className="relative w-full max-w-[90%] md:max-w-xl bg-slate-950/90 backdrop-blur-xl border border-cyan-500/20 rounded-3xl p-8 md:p-10 shadow-[0_0_80px_rgba(6,182,212,0.15)] flex flex-col text-left z-10 select-none overflow-hidden"
+              exit={{ opacity: 0, scale: 0.95, y: 14 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className="relative w-full max-w-2xl bg-bone text-ink rounded-3xl border border-ink/15 p-6 sm:p-8 shadow-2xl z-10 overflow-hidden"
             >
-              {/* Glowing Monolith Top Accent inside modal */}
-              <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-cyan-500 to-transparent" />
-              
-              {/* Terminal Title Bar Prompt */}
-              <div className="flex items-center justify-between border-b border-slate-900 pb-3 mb-6 font-mono text-xs text-slate-500">
-                <span>zyrodev://project/0{selectedProject.id}/brief</span>
+              <div className="flex items-center justify-between pb-4 mb-5 border-b border-bone-border">
+                <span className="font-mono text-xs uppercase tracking-widest text-coral font-semibold">
+                  Case Study // {caseStudyProject.subtitle || caseStudyProject.category}
+                </span>
                 <button
-                  onClick={() => setSelectedProject(null)}
-                  className="text-slate-500 hover:text-cyan-400 font-mono transition-colors focus:outline-none"
+                  type="button"
+                  onClick={() => setCaseStudyProject(null)}
+                  className="w-10 h-10 rounded-full border border-ink/15 hover:bg-ink hover:text-bone flex items-center justify-center text-sm transition-colors"
+                  aria-label="Close case study"
                 >
-                  [CLOSE_X]
+                  ✕
                 </button>
               </div>
 
-              {/* Left Indicator Line & Text Body */}
-              <div className="flex-1 pl-6 border-l border-cyan-500/10">
-                <h2 className="text-3xl md:text-4xl font-extrabold tracking-tight text-white uppercase mb-2">
-                  {selectedProject.name}
-                </h2>
-                <div className="font-mono text-xs text-cyan-400 tracking-widest uppercase mb-6 flex items-center gap-2">
-                  <span className="relative flex h-1.5 w-1.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-500"></span>
-                  </span>
-                  {selectedProject.type}
-                </div>
-                
-                <p className="text-slate-300 text-sm md:text-base leading-relaxed font-light mb-8">
-                  {selectedProject.brief}
-                </p>
-                
-                {/* Dynamic Non-Link Italic Prompt */}
-                <div className="font-serif italic text-slate-400 text-sm md:text-base tracking-wide border-t border-slate-900/60 pt-6 mt-6 leading-relaxed">
-                  explore the engineering story of <span className="text-cyan-400 font-serif italic font-medium">{selectedProject.name}</span> —<br className="md:hidden" /> see our portfolio
-                </div>
-              </div>
+              <h3 className="text-2xl sm:text-3xl font-black tracking-tight text-ink mb-3">
+                {caseStudyProject.title}
+              </h3>
+              <p className="text-ink-secondary text-sm sm:text-base leading-relaxed mb-5">
+                {caseStudyProject.description}
+              </p>
 
-              {/* Status footer metrics */}
-              <div className="flex items-center justify-between mt-8 pt-4 border-t border-slate-900/60 text-slate-600 font-mono text-[9px] select-none pl-6">
-                <span>zyrodev://node/0{selectedProject.id}/brief</span>
-                <span>STATUS: ACTIVE</span>
-              </div>
+              {caseStudyProject.testimonial && (
+                <div className="bg-coral/10 border border-coral/25 rounded-2xl p-4 mb-5">
+                  <p className="text-ink text-sm italic leading-relaxed">
+                    &ldquo;{caseStudyProject.testimonial}&rdquo;
+                  </p>
+                </div>
+              )}
 
+              {caseStudyProject.techStack && (
+                <div className="flex flex-wrap gap-2 mb-6">
+                  {caseStudyProject.techStack.split(' | ').map((t) => (
+                    <span
+                      key={t}
+                      className="px-3 py-1 rounded-full bg-ink/5 border border-ink/15 font-mono text-xs text-ink"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-bone-border">
+                {onOpenPortfolio ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaseStudyProject(null);
+                      onOpenPortfolio();
+                    }}
+                    className="px-5 py-2.5 min-h-[44px] rounded-full bg-ink text-bone text-xs sm:text-sm font-semibold hover:bg-coral hover:text-ink transition-colors"
+                  >
+                    Open Full Portfolio →
+                  </button>
+                ) : (
+                  <span />
+                )}
+
+                {caseStudyProject.link && (
+                  <a
+                    href={caseStudyProject.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-5 py-2.5 min-h-[44px] rounded-full border border-ink/25 text-ink text-xs sm:text-sm font-semibold hover:border-coral hover:text-coral transition-colors inline-flex items-center"
+                  >
+                    Visit Live Site ↗
+                  </a>
+                )}
+              </div>
             </motion.div>
           </div>
         )}
